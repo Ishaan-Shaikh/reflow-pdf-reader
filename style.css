@@ -1,0 +1,308 @@
+/* Reset & Base */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+    background: #f5f7fa;
+    color: #2d3748;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Header Styles */
+.app-header {
+    background: white;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    padding: 1rem;
+    flex-shrink: 0;
+    z-index: 100;
+}
+
+.header-content {
+    max-width: 1400px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+.app-header h1 {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: #2b6cb0;
+}
+
+.controls {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.btn {
+    padding: 0.5rem 1rem;
+    border: none;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-weight: 500;
+}
+
+.btn-primary {
+    background: #2b6cb0;
+    color: white;
+}
+
+.btn-primary:hover {
+    background: #1a4f8b;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(43, 108, 176, 0.3);
+}
+
+.btn-secondary {
+    background: #edf2f7;
+    color: #2d3748;
+}
+
+.btn-secondary:hover {
+    background: #e2e8f0;
+}
+
+.zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+#zoomLevel {
+    min-width: 50px;
+    text-align: center;
+    font-weight: 500;
+}
+
+/* Main Reader Area */
+.reader-container {
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+    background: #e2e8f0;
+}
+
+/* Drop Zone */
+.drop-zone {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: white;
+    transition: all 0.3s;
+}
+
+.drop-zone.drag-over {
+    background: #ebf8ff;
+    border: 4px dashed #2b6cb0;
+}
+
+.drop-zone-content {
+    text-align: center;
+    padding: 2rem;
+}
+
+.drop-icon {
+    font-size: 4rem;
+    display: block;
+    margin-bottom: 1rem;
+}
+
+.drop-zone-content h2 {
+    color: #2d3748;
+    margin-bottom: 0.5rem;
+}
+
+.drop-zone-content p {
+    color: #718096;
+    margin-bottom: 0.5rem;
+}
+
+.drop-zone-content small {
+    color: #a0aec0;
+}
+
+/* Scroll Container */
+.scroll-container {
+    height: 100%;
+    overflow-y: auto;
+    padding: 2rem;
+    position: relative;
+}
+
+/* Virtual Scrolling Content */
+.content-container {
+    max-width: 900px;
+    margin: 0 auto;
+    position: relative;
+}
+
+/* Individual Page */
+.page-container {
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    padding: 3rem 4rem;
+    margin-bottom: 2rem;
+    transition: opacity 0.2s;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.page-container:last-child {
+    margin-bottom: 0;
+}
+
+.page-number {
+    text-align: center;
+    color: #a0aec0;
+    font-size: 0.85rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid #edf2f7;
+}
+
+.page-content {
+    font-size: 1rem;
+    line-height: 1.8;
+    color: #2d3748;
+}
+
+.page-content p {
+    margin-bottom: 1rem;
+}
+
+.page-content p:last-child {
+    margin-bottom: 0;
+}
+
+/* Text Reflow - The Magic Happens Here */
+.page-content {
+    /* This ensures text reflows when zoomed */
+    max-width: 100%;
+    word-break: break-word;
+    hyphens: auto;
+}
+
+/* Loading Indicator */
+.loading-indicator {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: white;
+    padding: 2rem;
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+    text-align: center;
+    z-index: 1000;
+}
+
+.spinner {
+    border: 4px solid #edf2f7;
+    border-top: 4px solid #2b6cb0;
+    border-radius: 50%;
+    width: 40px;
+    height: 40px;
+    animation: spin 1s linear infinite;
+    margin: 0 auto 1rem;
+}
+
+@keyframes spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+/* Footer */
+.app-footer {
+    background: white;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.9rem;
+    color: #718096;
+    flex-shrink: 0;
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+    .header-content {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .controls {
+        justify-content: center;
+    }
+
+    .page-container {
+        padding: 1.5rem;
+        margin: 0 0 1rem 0;
+        border-radius: 0;
+    }
+
+    .scroll-container {
+        padding: 0.5rem;
+    }
+
+    .app-header h1 {
+        font-size: 1.2rem;
+        text-align: center;
+    }
+
+    .btn {
+        padding: 0.4rem 0.8rem;
+        font-size: 0.8rem;
+    }
+}
+
+@media (max-width: 480px) {
+    .page-container {
+        padding: 1rem;
+    }
+
+    .page-content {
+        font-size: 0.9rem;
+        line-height: 1.6;
+    }
+
+    .controls {
+        gap: 0.4rem;
+    }
+}
+
+/* Print Styles */
+@media print {
+    .app-header, .app-footer, .controls {
+        display: none !important;
+    }
+
+    .page-container {
+        box-shadow: none !important;
+        break-inside: avoid;
+        page-break-inside: avoid;
+        padding: 1rem;
+    }
+
+    .scroll-container {
+        overflow: visible !important;
+        padding: 0 !important;
+    }
+}

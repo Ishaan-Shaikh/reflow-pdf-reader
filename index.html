@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Reflowable PDF Reader</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Header / Controls -->
+    <header class="app-header">
+        <div class="header-content">
+            <h1>📖 Reflow Reader</h1>
+            <div class="controls">
+                <button id="uploadBtn" class="btn btn-primary">📤 Upload PDF</button>
+                <input type="file" id="fileInput" accept=".pdf" hidden>
+                <div class="zoom-controls">
+                    <button id="zoomOut" class="btn btn-secondary">A-</button>
+                    <span id="zoomLevel">100%</span>
+                    <button id="zoomIn" class="btn btn-secondary">A+</button>
+                </div>
+                <button id="resetView" class="btn btn-secondary">⟲ Reset</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Reader Area -->
+    <main class="reader-container" id="readerContainer">
+        <!-- Drop Zone for PDF Upload -->
+        <div id="dropZone" class="drop-zone">
+            <div class="drop-zone-content">
+                <span class="drop-icon">📄</span>
+                <h2>Drop your PDF here</h2>
+                <p>or click the upload button above</p>
+                <small>Supports books up to 500 pages</small>
+            </div>
+        </div>
+
+        <!-- Virtual Scrolling Container -->
+        <div id="scrollContainer" class="scroll-container" style="display: none;">
+            <div id="contentContainer" class="content-container">
+                <!-- Pages will be dynamically inserted here -->
+            </div>
+            <!-- Loading indicator -->
+            <div id="loadingIndicator" class="loading-indicator" style="display: none;">
+                <div class="spinner"></div>
+                <p>Loading pages...</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="app-footer">
+        <div id="pageInfo">0 / 0 pages</div>
+        <div id="statusMessage">Ready</div>
+    </footer>
+
+    <!-- Include PDF.js from CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="script.js"></script>
+</body>
+</html>
