@@ -1,14 +1,13 @@
 // Configuration
 const CONFIG = {
-    maxPagesInMemory: 6,        // Pages kept in memory
-    renderThreshold: 3,          // Pages to render ahead/behind
     zoomStep: 0.1,
-    minZoom: 0.5,
-    maxZoom: 2.5,
+    minZoom: 0.6,
+    maxZoom: 3.0,
     defaultZoom: 1.0,
+    estimatedPageHeight: 700, // px placeholder height before a page is rendered
+    renderMargin: '1500px',   // how far ahead/behind the viewport to render pages
 };
 
-// State
 class PDFReader {
     constructor() {
         // DOM Elements
@@ -20,24 +19,31 @@ class PDFReader {
         this.loadingIndicator = document.getElementById('loadingIndicator');
         this.pageInfo = document.getElementById('pageInfo');
         this.statusMessage = document.getElementById('statusMessage');
-        this.zoomLevel = document.getElementById('zoomLevel');
-        this.zoomIn = document.getElementById('zoomIn');
-        this.zoomOut = document.getElementById('zoomOut');
-        this.resetView = document.getElementById('resetView');
+        this.zoomLevelEl = document.getElementById('zoomLevel');
+        this.zoomInBtn = document.getElementById('zoomIn');
+        this.zoomOutBtn = document.getElementById('zoomOut');
+        this.resetViewBtn = document.getElementById('resetView');
 
-        // PDF State
+        // State
         this.pdf = null;
         this.totalPages = 0;
         this.currentZoom = CONFIG.defaultZoom;
-        this.renderedPages = new Map(); // pageNumber -> DOM element
-        this.pageHeights = new Map();   // pageNumber -> height in px
+        this.currentVisiblePage = 1;
         this.isLoading = false;
+        this.placeholders = [];        // index -> page-container element (1-based logical page = index+1)
+        this.renderTokens = new Map(); // pageNum -> token to guard against stale async renders
+        this._scrollTicking = false;
 
-        // Initialize PDF.js
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        // Initialize PDF.js worker (loaded from CDN -> works on static hosts like GitHub Pages)
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc =
+                'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
 
+        this.applyZoom();
         this.setupEventListeners();
         this.setupDragAndDrop();
+        this.setupObservers();
     }
 
     setupEventListeners() {
@@ -47,64 +53,118 @@ class PDFReader {
             if (e.target.files.length > 0) {
                 this.loadPDF(e.target.files[0]);
             }
+            // Allow re-selecting the same file later
+            e.target.value = '';
         });
 
         // Zoom controls
-        this.zoomIn.addEventListener('click', () => this.adjustZoom(CONFIG.zoomStep));
-        this.zoomOut.addEventListener('click', () => this.adjustZoom(-CONFIG.zoomStep));
-        this.resetView.addEventListener('click', () => {
+        this.zoomInBtn.addEventListener('click', () => this.adjustZoom(CONFIG.zoomStep));
+        this.zoomOutBtn.addEventListener('click', () => this.adjustZoom(-CONFIG.zoomStep));
+        this.resetViewBtn.addEventListener('click', () => {
             this.currentZoom = CONFIG.defaultZoom;
-            this.updateZoomDisplay();
-            this.renderVisiblePages();
+            this.applyZoom();
+            this.scrollContainer.scrollTop = 0;
         });
 
-        // Scroll handling
+        // Track the page currently in view (throttled with rAF)
         this.scrollContainer.addEventListener('scroll', () => {
-            this.renderVisiblePages();
-        });
+            if (this._scrollTicking) return;
+            this._scrollTicking = true;
+            requestAnimationFrame(() => {
+                this._scrollTicking = false;
+                this.updateCurrentPage();
+            });
+        }, { passive: true });
 
-        // Window resize
-        window.addEventListener('resize', () => {
-            this.renderVisiblePages();
-        });
+        // Keyboard navigation & zoom shortcuts
+        document.addEventListener('keydown', (e) => this.handleKeydown(e));
+    }
+
+    handleKeydown(e) {
+        if (!this.pdf) return;
+        // Ignore when typing in an input
+        if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+
+        const page = this.scrollContainer.clientHeight * 0.9;
+        switch (e.key) {
+            case 'ArrowDown':
+                this.scrollContainer.scrollBy({ top: 80 }); e.preventDefault(); break;
+            case 'ArrowUp':
+                this.scrollContainer.scrollBy({ top: -80 }); e.preventDefault(); break;
+            case 'PageDown':
+            case ' ':
+                this.scrollContainer.scrollBy({ top: page, behavior: 'smooth' }); e.preventDefault(); break;
+            case 'PageUp':
+                this.scrollContainer.scrollBy({ top: -page, behavior: 'smooth' }); e.preventDefault(); break;
+            case 'Home':
+                this.scrollContainer.scrollTo({ top: 0, behavior: 'smooth' }); e.preventDefault(); break;
+            case 'End':
+                this.scrollContainer.scrollTo({ top: this.scrollContainer.scrollHeight, behavior: 'smooth' });
+                e.preventDefault(); break;
+            case '+':
+            case '=':
+                this.adjustZoom(CONFIG.zoomStep); e.preventDefault(); break;
+            case '-':
+            case '_':
+                this.adjustZoom(-CONFIG.zoomStep); e.preventDefault(); break;
+            case '0':
+                this.currentZoom = CONFIG.defaultZoom; this.applyZoom(); e.preventDefault(); break;
+        }
     }
 
     setupDragAndDrop() {
         let dragCounter = 0;
 
+        const showDragState = (on) => this.dropZone.classList.toggle('drag-over', on);
+
         this.dropZone.addEventListener('dragenter', (e) => {
             e.preventDefault();
             dragCounter++;
-            this.dropZone.classList.add('drag-over');
+            showDragState(true);
         });
 
-        this.dropZone.addEventListener('dragover', (e) => {
-            e.preventDefault();
-        });
+        this.dropZone.addEventListener('dragover', (e) => e.preventDefault());
 
         this.dropZone.addEventListener('dragleave', (e) => {
             e.preventDefault();
-            dragCounter--;
-            if (dragCounter === 0) {
-                this.dropZone.classList.remove('drag-over');
-            }
+            dragCounter = Math.max(0, dragCounter - 1);
+            if (dragCounter === 0) showDragState(false);
         });
 
         this.dropZone.addEventListener('drop', (e) => {
             e.preventDefault();
             dragCounter = 0;
-            this.dropZone.classList.remove('drag-over');
-            const files = e.dataTransfer.files;
-            if (files.length > 0 && files[0].type === 'application/pdf') {
-                this.loadPDF(files[0]);
-            } else {
-                this.showStatus('Please drop a PDF file', 'error');
-            }
+            showDragState(false);
+            this.handleDroppedFiles(e.dataTransfer.files);
         });
 
-        // Also allow dropping on the whole page
+        // Prevent the browser from opening a dropped file in the whole window
         document.addEventListener('dragover', (e) => e.preventDefault());
         document.addEventListener('drop', (e) => e.preventDefault());
+    }
+
+    handleDroppedFiles(files) {
+        if (files.length === 0) return;
+        const file = files[0];
+        if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+            this.loadPDF(file);
+        } else {
+            this.showStatus('Please drop a PDF file', 'error');
+        }
+    }
+
+    setupObservers() {
+        // Renders pages as they approach the viewport, unloads them as they leave.
+        this.renderObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                const pageNum = Number(entry.target.dataset.page);
+                if (entry.isIntersecting) {
+                    this.renderPage(pageNum, entry.target);
+                } else {
+                    this.unloadPage(pageNum, entry.target);
+                }
+            });
+        }, { root: this.scrollContainer, rootMargin: CONFIG.renderMargin });
     }
 
     async loadPDF(file) {
@@ -113,15 +173,13 @@ class PDFReader {
         try {
             this.isLoading = true;
             this.showLoading(true);
-            this.showStatus('Loading PDF...');
+            this.showStatus('Loading PDF…');
 
             // Reset state
-            this.renderedPages.clear();
-            this.pageHeights.clear();
-            this.contentContainer.innerHTML = '';
+            this.teardownPages();
             this.totalPages = 0;
+            this.currentVisiblePage = 1;
 
-            // Load PDF
             const arrayBuffer = await file.arrayBuffer();
             this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             this.totalPages = this.pdf.numPages;
@@ -129,18 +187,17 @@ class PDFReader {
             // Show reader
             this.dropZone.style.display = 'none';
             this.scrollContainer.style.display = 'block';
+            this.scrollContainer.scrollTop = 0;
 
-            // Update info
-            this.updatePageInfo(0);
+            // Build a placeholder per page so the scrollbar reflects the whole document.
+            this.buildPlaceholders();
+
+            this.updatePageInfo();
             this.showStatus(`Loaded: ${file.name} (${this.totalPages} pages)`);
-
-            // Pre-calculate page heights and render initial pages
-            await this.precalculateHeights();
-            this.renderVisiblePages();
-
         } catch (error) {
             console.error('Error loading PDF:', error);
-            this.showStatus('Error loading PDF. Please check the file.', 'error');
+            this.showStatus('Could not open this PDF. The file may be corrupt or protected.', 'error');
+            this.pdf = null;
             this.dropZone.style.display = 'flex';
             this.scrollContainer.style.display = 'none';
         } finally {
@@ -149,258 +206,179 @@ class PDFReader {
         }
     }
 
-    async precalculateHeights() {
-        // Render first few pages to calculate average height
-        const samplePages = Math.min(5, this.totalPages);
-        let totalHeight = 0;
-        let sampleCount = 0;
-
-        for (let i = 1; i <= samplePages; i++) {
-            try {
-                const page = await this.pdf.getPage(i);
-                const viewport = page.getViewport({ scale: 1 });
-                // Get text content to estimate height with text
-                const textContent = await page.getTextContent();
-                const textHeight = this.estimateTextHeight(textContent, viewport.width);
-                const pageHeight = textHeight + 100; // Add padding
-                this.pageHeights.set(i, pageHeight);
-                totalHeight += pageHeight;
-                sampleCount++;
-            } catch (error) {
-                console.warn(`Could not precalculate page ${i}:`, error);
-            }
-        }
-
-        // Calculate average height for unknown pages
-        const avgHeight = sampleCount > 0 ? totalHeight / sampleCount : 800;
-        for (let i = samplePages + 1; i <= this.totalPages; i++) {
-            this.pageHeights.set(i, avgHeight);
-        }
+    teardownPages() {
+        // Stop observing the old placeholders and clear everything before loading a new file.
+        this.renderObserver.disconnect();
+        this.placeholders = [];
+        this.renderTokens.clear();
+        this.contentContainer.innerHTML = '';
     }
 
-    estimateTextHeight(textContent, width) {
-        // Simple estimation: count lines based on text length and width
-        const text = textContent.items.map(item => item.str).join(' ');
-        const words = text.split(/\s+/).length;
-        const charsPerLine = Math.floor(width / 10); // Approximate characters per line
-        const lines = Math.max(1, Math.ceil(text.length / charsPerLine));
-        const lineHeight = 28; // px per line
-        return lines * lineHeight + 40; // Add some padding
-    }
-
-    async renderVisiblePages() {
-        if (!this.pdf || this.isLoading) return;
-
-        const containerRect = this.scrollContainer.getBoundingClientRect();
-        const scrollTop = this.scrollContainer.scrollTop;
-        const viewportHeight = containerRect.height;
-        const viewportWidth = containerRect.width;
-
-        // Calculate which pages are visible
-        let startPage = 1;
-        let cumulativeHeight = 0;
-        let foundStart = false;
-
-        for (let i = 1; i <= this.totalPages; i++) {
-            const pageHeight = this.pageHeights.get(i) || 800;
-            const pageStart = cumulativeHeight;
-            const pageEnd = cumulativeHeight + pageHeight;
-
-            if (!foundStart && pageEnd > scrollTop - 100) {
-                startPage = Math.max(1, i - CONFIG.renderThreshold);
-                foundStart = true;
-            }
-
-            if (foundStart && pageStart > scrollTop + viewportHeight + 100) {
-                // We're beyond visible area plus buffer
-                const endPage = Math.min(this.totalPages, i + CONFIG.renderThreshold);
-                this.renderPageRange(startPage, endPage);
-                this.cleanupPages(startPage, endPage);
-                return;
-            }
-
-            cumulativeHeight += pageHeight;
-        }
-
-        // If we get here, render all remaining pages
-        if (foundStart) {
-            this.renderPageRange(startPage, this.totalPages);
-            this.cleanupPages(startPage, this.totalPages);
-        } else {
-            // No pages found (shouldn't happen), render from start
-            this.renderPageRange(1, Math.min(this.totalPages, 10));
-        }
-    }
-
-    async renderPageRange(startPage, endPage) {
+    buildPlaceholders() {
         const fragment = document.createDocumentFragment();
-        const pagesToRender = [];
+        const estimate = Math.round(CONFIG.estimatedPageHeight);
 
-        for (let i = startPage; i <= endPage; i++) {
-            if (!this.renderedPages.has(i)) {
-                pagesToRender.push(i);
-            }
-        }
-
-        if (pagesToRender.length === 0) return;
-
-        // Update status
-        this.showStatus(`Rendering pages ${Math.max(1, startPage)}-${Math.min(this.totalPages, endPage)}...`);
-
-        // Render pages in parallel (limited concurrency)
-        const batchSize = 3;
-        for (let i = 0; i < pagesToRender.length; i += batchSize) {
-            const batch = pagesToRender.slice(i, i + batchSize);
-            await Promise.all(batch.map(pageNum => this.renderPage(pageNum, fragment)));
-        }
-
-        // Append all rendered pages to the container
-        if (fragment.children.length > 0) {
-            this.contentContainer.appendChild(fragment);
-        }
-
-        this.updatePageInfo(startPage);
-        this.showStatus('Ready');
-    }
-
-    async renderPage(pageNum, fragment) {
-        if (this.renderedPages.has(pageNum)) return;
-
-        try {
-            const page = await this.pdf.getPage(pageNum);
-            const viewport = page.getViewport({ scale: 1 });
-
-            // Get text content
-            const textContent = await page.getTextContent();
-            
-            // Create page container
+        for (let pageNum = 1; pageNum <= this.totalPages; pageNum++) {
             const pageDiv = document.createElement('div');
             pageDiv.className = 'page-container';
             pageDiv.dataset.page = pageNum;
-            
-            // Add page number
+            pageDiv.dataset.rendered = 'false';
+            pageDiv.style.minHeight = `${estimate}px`;
+
             const pageNumberDiv = document.createElement('div');
             pageNumberDiv.className = 'page-number';
             pageNumberDiv.textContent = `Page ${pageNum} of ${this.totalPages}`;
             pageDiv.appendChild(pageNumberDiv);
 
-            // Add text content
             const contentDiv = document.createElement('div');
             contentDiv.className = 'page-content';
-            
-            // Group text items by paragraph (approximate)
-            const paragraphs = this.groupTextIntoParagraphs(textContent.items);
-            paragraphs.forEach(paragraph => {
-                const p = document.createElement('p');
-                p.textContent = paragraph;
-                contentDiv.appendChild(p);
-            });
-
             pageDiv.appendChild(contentDiv);
 
-            // Apply zoom
-            pageDiv.style.transform = `scale(${this.currentZoom})`;
-            pageDiv.style.transformOrigin = 'top left';
-            
-            // Calculate and set height
-            const estimatedHeight = this.pageHeights.get(pageNum) || 800;
-            pageDiv.style.height = `${estimatedHeight / this.currentZoom}px`;
-            pageDiv.style.width = `${viewport.width * this.currentZoom}px`;
-            
-            // Store in map
-            this.renderedPages.set(pageNum, pageDiv);
-            
-            // Append to fragment
-            if (fragment) {
-                fragment.appendChild(pageDiv);
+            fragment.appendChild(pageDiv);
+            this.placeholders.push(pageDiv);
+        }
+
+        this.contentContainer.appendChild(fragment);
+        this.placeholders.forEach((el) => this.renderObserver.observe(el));
+    }
+
+    async renderPage(pageNum, pageDiv) {
+        if (!this.pdf || pageDiv.dataset.rendered === 'true' || pageDiv.dataset.rendering === 'true') return;
+
+        pageDiv.dataset.rendering = 'true';
+        const token = (this.renderTokens.get(pageNum) || 0) + 1;
+        this.renderTokens.set(pageNum, token);
+
+        try {
+            const page = await this.pdf.getPage(pageNum);
+            const textContent = await page.getTextContent();
+
+            // A newer render/unload happened while we were awaiting — discard this result.
+            if (this.renderTokens.get(pageNum) !== token) return;
+
+            const contentDiv = pageDiv.querySelector('.page-content');
+            contentDiv.innerHTML = '';
+
+            const paragraphs = this.groupTextIntoParagraphs(textContent.items);
+            if (paragraphs.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'page-empty';
+                empty.textContent = '(No extractable text on this page — it may be a scanned image.)';
+                contentDiv.appendChild(empty);
             } else {
-                this.contentContainer.appendChild(pageDiv);
+                const frag = document.createDocumentFragment();
+                paragraphs.forEach((paragraph) => {
+                    const p = document.createElement('p');
+                    p.textContent = paragraph;
+                    frag.appendChild(p);
+                });
+                contentDiv.appendChild(frag);
             }
 
+            // Let the page size itself to its real content — no clipping, no partial lines.
+            pageDiv.style.minHeight = '';
+            pageDiv.dataset.rendered = 'true';
         } catch (error) {
             console.error(`Error rendering page ${pageNum}:`, error);
+            const contentDiv = pageDiv.querySelector('.page-content');
+            if (contentDiv && this.renderTokens.get(pageNum) === token) {
+                contentDiv.innerHTML = '<p class="page-empty">Could not read this page.</p>';
+            }
+        } finally {
+            delete pageDiv.dataset.rendering;
         }
+    }
+
+    unloadPage(pageNum, pageDiv) {
+        if (pageDiv.dataset.rendered !== 'true') return;
+
+        // Invalidate any in-flight render and freeze the current height to avoid scroll jumps.
+        this.renderTokens.set(pageNum, (this.renderTokens.get(pageNum) || 0) + 1);
+        const height = pageDiv.getBoundingClientRect().height;
+        pageDiv.style.minHeight = `${Math.round(height)}px`;
+
+        const contentDiv = pageDiv.querySelector('.page-content');
+        if (contentDiv) contentDiv.innerHTML = '';
+        pageDiv.dataset.rendered = 'false';
     }
 
     groupTextIntoParagraphs(textItems) {
         const paragraphs = [];
         let currentParagraph = [];
-        
+
         for (let i = 0; i < textItems.length; i++) {
             const item = textItems[i];
             const str = item.str.trim();
-            
-            if (!str) continue;
-            
-            // Check if this is a new paragraph based on position
+
+            if (!str) {
+                // PDF.js marks hard line breaks with hasEOL; a blank EOL often ends a paragraph.
+                if (item.hasEOL && currentParagraph.length > 0) {
+                    paragraphs.push(currentParagraph.join(' '));
+                    currentParagraph = [];
+                }
+                continue;
+            }
+
             const nextItem = textItems[i + 1];
-            const isNewParagraph = this.isNewParagraph(item, nextItem);
-            
-            if (isNewParagraph && currentParagraph.length > 0) {
+            currentParagraph.push(str);
+
+            if (this.isNewParagraph(item, nextItem) && currentParagraph.length > 0) {
                 paragraphs.push(currentParagraph.join(' '));
                 currentParagraph = [];
             }
-            
-            currentParagraph.push(str);
         }
-        
+
         if (currentParagraph.length > 0) {
             paragraphs.push(currentParagraph.join(' '));
         }
-        
+
         return paragraphs;
     }
 
     isNewParagraph(current, next) {
         if (!next) return false;
-        
-        // If there's a significant vertical gap, it's a new paragraph
         const yDiff = Math.abs((next.transform[5] || 0) - (current.transform[5] || 0));
-        return yDiff > 20; // Threshold for new paragraph
-    }
-
-    cleanupPages(startPage, endPage) {
-        const pagesToRemove = [];
-        
-        this.renderedPages.forEach((element, pageNum) => {
-            if (pageNum < startPage - CONFIG.renderThreshold || 
-                pageNum > endPage + CONFIG.renderThreshold) {
-                pagesToRemove.push(pageNum);
-            }
-        });
-
-        pagesToRemove.forEach(pageNum => {
-            const element = this.renderedPages.get(pageNum);
-            if (element && element.parentNode) {
-                element.parentNode.removeChild(element);
-            }
-            this.renderedPages.delete(pageNum);
-        });
+        return yDiff > 20; // significant vertical gap => likely a new paragraph
     }
 
     adjustZoom(delta) {
         const newZoom = Math.max(CONFIG.minZoom, Math.min(CONFIG.maxZoom, this.currentZoom + delta));
-        if (newZoom !== this.currentZoom) {
-            this.currentZoom = newZoom;
-            this.updateZoomDisplay();
-            
-            // Update all rendered pages
-            this.renderedPages.forEach((element) => {
-                element.style.transform = `scale(${this.currentZoom})`;
-                const pageNum = parseInt(element.dataset.page);
-                const height = this.pageHeights.get(pageNum) || 800;
-                element.style.height = `${height / this.currentZoom}px`;
-            });
+        if (Math.abs(newZoom - this.currentZoom) < 0.001) return;
+        this.currentZoom = newZoom;
+        this.applyZoom();
+    }
+
+    applyZoom() {
+        // Zoom changes the reading font size so text genuinely reflows (no pixel scaling/clipping).
+        document.documentElement.style.setProperty('--reading-zoom', this.currentZoom);
+        this.zoomLevelEl.textContent = `${Math.round(this.currentZoom * 100)}%`;
+        this.zoomOutBtn.disabled = this.currentZoom <= CONFIG.minZoom + 0.001;
+        this.zoomInBtn.disabled = this.currentZoom >= CONFIG.maxZoom - 0.001;
+    }
+
+    updateCurrentPage() {
+        if (this.totalPages === 0) return;
+        const scrollTop = this.scrollContainer.scrollTop;
+        const probe = scrollTop + 120; // a little below the top edge
+
+        let current = 1;
+        for (let i = 0; i < this.placeholders.length; i++) {
+            if (this.placeholders[i].offsetTop <= probe) {
+                current = i + 1;
+            } else {
+                break;
+            }
+        }
+
+        if (current !== this.currentVisiblePage) {
+            this.currentVisiblePage = current;
+            this.updatePageInfo();
         }
     }
 
-    updateZoomDisplay() {
-        this.zoomLevel.textContent = `${Math.round(this.currentZoom * 100)}%`;
-    }
-
-    updatePageInfo(currentPage) {
+    updatePageInfo() {
         if (this.totalPages > 0) {
-            this.pageInfo.textContent = `${currentPage} / ${this.totalPages} pages`;
+            this.pageInfo.textContent = `${this.currentVisiblePage} / ${this.totalPages} pages`;
         } else {
             this.pageInfo.textContent = '0 / 0 pages';
         }
@@ -416,17 +394,20 @@ class PDFReader {
     }
 }
 
-// Initialize the application when DOM is ready
+// Initialize the application when the DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
-    const reader = new PDFReader();
+    if (!window.pdfjsLib) {
+        const status = document.querySelector('#statusMessage');
+        if (status) {
+            status.textContent = 'PDF engine failed to load. Check your internet connection and refresh.';
+            status.style.color = '#e53e3e';
+        }
+        return;
+    }
+    new PDFReader();
 });
 
-// Error handling for PDF.js
+// Global safety net for unexpected runtime errors
 window.addEventListener('error', (e) => {
     console.error('Global error:', e);
-    const status = document.querySelector('#statusMessage');
-    if (status) {
-        status.textContent = 'An error occurred. Please try again.';
-        status.style.color = '#e53e3e';
-    }
 });

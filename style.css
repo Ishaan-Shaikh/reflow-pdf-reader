@@ -1,4 +1,8 @@
 /* Reset & Base */
+:root {
+    --reading-zoom: 1;
+}
+
 * {
     margin: 0;
     padding: 0;
@@ -77,6 +81,13 @@ body {
     background: #e2e8f0;
 }
 
+.btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
 .zoom-controls {
     display: flex;
     align-items: center;
@@ -142,6 +153,8 @@ body {
 .scroll-container {
     height: 100%;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     padding: 2rem;
     position: relative;
 }
@@ -178,26 +191,30 @@ body {
     border-bottom: 1px solid #edf2f7;
 }
 
+/* Text Reflow - The Magic Happens Here.
+   Zoom changes the font size (via --reading-zoom) so the text genuinely
+   reflows to the available width instead of being pixel-scaled and clipped. */
 .page-content {
-    font-size: 1rem;
+    font-size: calc(1rem * var(--reading-zoom, 1));
     line-height: 1.8;
     color: #2d3748;
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    hyphens: auto;
 }
 
 .page-content p {
-    margin-bottom: 1rem;
+    margin-bottom: 1em;
 }
 
 .page-content p:last-child {
     margin-bottom: 0;
 }
 
-/* Text Reflow - The Magic Happens Here */
-.page-content {
-    /* This ensures text reflows when zoomed */
-    max-width: 100%;
-    word-break: break-word;
-    hyphens: auto;
+.page-empty {
+    color: #a0aec0;
+    font-style: italic;
 }
 
 /* Loading Indicator */
@@ -279,8 +296,8 @@ body {
     }
 
     .page-content {
-        font-size: 0.9rem;
-        line-height: 1.6;
+        font-size: calc(0.95rem * var(--reading-zoom, 1));
+        line-height: 1.7;
     }
 
     .controls {

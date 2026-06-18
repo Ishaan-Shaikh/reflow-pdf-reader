@@ -12,14 +12,14 @@
         <div class="header-content">
             <h1>📖 Reflow Reader</h1>
             <div class="controls">
-                <button id="uploadBtn" class="btn btn-primary">📤 Upload PDF</button>
-                <input type="file" id="fileInput" accept=".pdf" hidden>
-                <div class="zoom-controls">
-                    <button id="zoomOut" class="btn btn-secondary">A-</button>
-                    <span id="zoomLevel">100%</span>
-                    <button id="zoomIn" class="btn btn-secondary">A+</button>
+                <button id="uploadBtn" class="btn btn-primary" title="Open a PDF file">📤 Upload PDF</button>
+                <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+                <div class="zoom-controls" role="group" aria-label="Text size">
+                    <button id="zoomOut" class="btn btn-secondary" title="Decrease text size (−)" aria-label="Decrease text size">A-</button>
+                    <span id="zoomLevel" aria-live="polite">100%</span>
+                    <button id="zoomIn" class="btn btn-secondary" title="Increase text size (+)" aria-label="Increase text size">A+</button>
                 </div>
-                <button id="resetView" class="btn btn-secondary">⟲ Reset</button>
+                <button id="resetView" class="btn btn-secondary" title="Reset text size and scroll to top (0)">⟲ Reset</button>
             </div>
         </div>
     </header>
@@ -31,8 +31,8 @@
             <div class="drop-zone-content">
                 <span class="drop-icon">📄</span>
                 <h2>Drop your PDF here</h2>
-                <p>or click the upload button above</p>
-                <small>Supports books up to 500 pages</small>
+                <p>or click <strong>Upload PDF</strong> above</p>
+                <small>Files stay on your device — nothing is uploaded to a server</small>
             </div>
         </div>
 
