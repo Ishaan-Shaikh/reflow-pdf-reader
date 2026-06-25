@@ -9,9 +9,9 @@ const CONFIG = {
 };
 
 // --- CONFIGURATION FOR LIBRARY BOOKS ---
-// Add your books here. 'file' should be the path relative to your repo (e.g., 'books/book1.pdf')
 const BOOKS = [
-    { title: "Mistress of Nature", type: "epub", file: "books/mistress-of-nature-300237069.epub" },
+    { title: "Mistress of Nature", type: "pdf", file: "books/mistress-of-nature.epub" },
+    { title: "The Last Question", type: "pdf", file: "books/The-Last-Question.pdf" },
 ];
 
 class PDFReader {
@@ -26,7 +26,7 @@ class PDFReader {
         this.zoomLevelEl = document.getElementById('zoomLevel');
         this.zoomInBtn = document.getElementById('zoomIn');
         this.zoomOutBtn = document.getElementById('zoomOut');
-        this.resetViewBtn = document.getElementById('resetView'); // Not used in this flow but kept
+        this.resetViewBtn = document.getElementById('resetView');
         this.backToLibBtn = document.getElementById('backToLibrary');
         this.uploadBtn = document.getElementById('uploadBtn');
         this.fileInput = document.getElementById('fileInput');
@@ -36,7 +36,7 @@ class PDFReader {
 
         // State
         this.pdf = null;
-        this.epub = null; // For ePub book instance
+        this.epub = null;
         this.totalPages = 0;
         this.currentZoom = CONFIG.defaultZoom;
         this.currentVisiblePage = 1;
@@ -83,7 +83,7 @@ class PDFReader {
     }
 
     async loadBookFromLibrary(url, type) {
-        this.showLibrary(false); // Switch to Reader View
+        this.showLibrary(false); 
         
         try {
             this.isLoading = true;
@@ -109,7 +109,6 @@ class PDFReader {
 
     async loadPDFFromUrl(url) {
         try {
-            // Fetch as blob to avoid CORS issues with pdfjsLib.getDocument on some servers
             const response = await fetch(url);
             if (!response.ok) throw new Error("Network response was not ok");
             const arrayBuffer = await response.arrayBuffer();
@@ -127,28 +126,22 @@ class PDFReader {
         if (!window.ePub) throw new Error("ePub.js library not loaded");
         
         this.showStatus('Parsing ePub...');
-        const response = await fetch(url);
-        const arrayBuffer = await response.arrayBuffer();
-
-        const book = ePub(arrayBuffer);
+        
+        // FIXED: Pass URL directly to ePub.js instead of manual fetch
+        const book = ePub(url);
+        await book.ready;
+        
         const spine = book.spine;
-        
-        // We will treat each "spine item" (chapter) as a page to maintain the card UI
-        // and allow for lazy loading if we wanted, but for simplicity, 
-        // we will just render them all as divs.
-        
         let chapterCount = 0;
         const totalChapters = spine.spineItems.length;
-        this.totalPages = totalChapters; // We use this for page counting logic
+        this.totalPages = totalChapters;
 
         for (const item of spine.spineItems) {
             chapterCount++;
             this.showStatus(`Processing chapter ${chapterCount} of ${totalChapters}`);
             
-            // Load chapter DOM
             const doc = await item.load(book.load.bind(book));
             
-            // Create container
             const pageDiv = document.createElement('div');
             pageDiv.className = 'page-container';
             pageDiv.dataset.page = chapterCount;
@@ -161,12 +154,9 @@ class PDFReader {
             const contentDiv = document.createElement('div');
             contentDiv.className = 'page-content';
             
-            // Extract text content from chapter to ensure reflow
-            // We look for paragraph-like elements
-            const textNodes = doc.body.querySelectorAll('p, div, h1, h2, h3, h4, li');
+            const textNodes = doc.body ? doc.body.querySelectorAll('p, div, h1, h2, h3, h4, li') : doc.querySelectorAll('p, div, h1, h2, h3, h4, li');
             if (textNodes.length === 0) {
-                 // Fallback to raw text if structure is weird
-                 contentDiv.textContent = doc.body.textContent || "(No text content)";
+                contentDiv.textContent = (doc.body ? doc.body.textContent : doc.textContent) || "(No text content)";
             } else {
                 textNodes.forEach(el => {
                     const txt = el.textContent.trim();
@@ -181,7 +171,7 @@ class PDFReader {
             pageDiv.appendChild(contentDiv);
             this.contentContainer.appendChild(pageDiv);
             
-            item.unload(); // Cleanup memory
+            item.unload();
         }
 
         this.showStatus('ePub loaded');
@@ -203,7 +193,6 @@ class PDFReader {
         }
     }
 
-    // --- EXISTING PDF FUNCTIONS (Modified slightly) ---
     setupEventListeners() {
         this.backToLibBtn.addEventListener('click', () => {
             this.pdf = null;
@@ -222,6 +211,11 @@ class PDFReader {
 
         this.zoomInBtn.addEventListener('click', () => this.adjustZoom(CONFIG.zoomStep));
         this.zoomOutBtn.addEventListener('click', () => this.adjustZoom(-CONFIG.zoomStep));
+        
+        this.resetViewBtn.addEventListener('click', () => {
+            this.currentZoom = CONFIG.defaultZoom;
+            this.applyZoom();
+        });
 
         this.scrollContainer.addEventListener('scroll', () => {
             if (this._scrollTicking) return;
@@ -235,7 +229,37 @@ class PDFReader {
         document.addEventListener('keydown', (e) => this.handleKeydown(e));
     }
 
-    // ... [Keep handleKeydown, setupDragAndDrop, adjustZoom, applyZoom as they are in original] ...
+    setupDragAndDrop() {
+        const dropZone = this.dropZone;
+        const self = this;
+        
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, preventDefaults, false);
+            document.body.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-over'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-over'), false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const dt = e.dataTransfer;
+            const files = dt.files;
+            if (files.length > 0) {
+                self.showLibrary(false);
+                self.loadPDF(files[0]);
+            }
+        }, false);
+    }
 
     async loadPDF(file) {
         this.teardownPages();
@@ -249,7 +273,6 @@ class PDFReader {
             this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             this.totalPages = this.pdf.numPages;
 
-            this.dropZone.style.display = 'none'; // Hide upload area inside library if we used it there
             this.buildPlaceholders();
             this.updatePageInfo();
             this.showStatus(`Loaded: ${file.name}`);
@@ -264,7 +287,7 @@ class PDFReader {
     }
 
     teardownPages() {
-        this.renderObserver.disconnect();
+        if (this.renderObserver) this.renderObserver.disconnect();
         this.placeholders = [];
         this.renderTokens.clear();
         this.contentContainer.innerHTML = '';
@@ -394,13 +417,10 @@ class PDFReader {
 
     handleKeydown(e) {
         if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-        // Logic same as before
-        const page = this.scrollContainer.clientHeight * 0.9;
         if (e.key === 'ArrowDown') this.scrollContainer.scrollBy({ top: 80 });
         if (e.key === 'ArrowUp') this.scrollContainer.scrollBy({ top: -80 });
-        // ... etc
     }
-    
+
     updateCurrentPage() {
         if (this.totalPages === 0) return;
         const scrollTop = this.scrollContainer.scrollTop;
@@ -426,7 +446,7 @@ class PDFReader {
             this.pageInfo.textContent = '0 / 0 pages';
         }
     }
-    
+
     showStatus(message, type = 'info') {
         this.statusMessage.textContent = message;
         this.statusMessage.style.color = type === 'error' ? '#e53e3e' : '#718096';

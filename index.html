@@ -3,49 +3,47 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Reflowable Book Reader</title>
+    <title>Reflow Reader</title>
     <link rel="stylesheet" href="style.css">
-
-    <!-- Load PDF.js (required for rendering PDFs) -->
+    <!-- External Libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-
-    <!-- Added ePub.js support -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/epub.js/0.3.93/epub.min.js"></script>
+    <!-- FIXED: Using jsdelivr for epub.js as the cdnjs link was returning a 404 HTML page -->
+    <script src="https://cdn.jsdelivr.net/npm/epubjs/dist/epub.min.js"></script>
 </head>
 <body>
+    <!-- Header -->
     <header class="app-header">
         <div class="header-content">
             <h1>📖 Reflow Reader</h1>
             <div class="controls">
-                <button id="backToLibrary" class="btn btn-secondary" style="display: none;">📚 Library</button>
-                <button id="uploadBtn" class="btn btn-primary" style="display: none;">📤 Upload PDF</button>
-                <input type="file" id="fileInput" accept=".pdf" style="display: none;">
-                <div id="zoomControls" class="zoom-controls" style="display: none;">
+                <button id="backToLibrary" class="btn btn-secondary" style="display:none;">← Library</button>
+                <button id="uploadBtn" class="btn btn-primary">📤 Upload File</button>
+                <input type="file" id="fileInput" accept=".pdf,.epub" style="display:none;">
+                <div id="zoomControls" class="zoom-controls" style="display:none;">
                     <button id="zoomOut" class="btn btn-secondary">-</button>
                     <span id="zoomLevel">100%</span>
                     <button id="zoomIn" class="btn btn-secondary">+</button>
+                    <button id="resetView" class="btn btn-secondary">⟲ Reset</button>
                 </div>
             </div>
         </div>
     </header>
 
+    <!-- Main Content -->
     <main class="reader-container">
-        
-        <!-- NEW: Library View -->
+        <!-- Library View -->
         <div id="libraryView" class="library-view">
             <div class="library-container">
                 <h2>Choose a Book to Read</h2>
-                <p>Select a book from the collection below.</p>
-                <div id="booksGrid" class="books-grid">
-                    <!-- Books will be injected here by JS -->
-                </div>
-                <div id="uploadSection" class="upload-section">
+                <p style="color:#718096; margin-bottom: 1.5rem;">Select a book from the collection below.</p>
+                <div id="booksGrid" class="books-grid"></div>
+                
+                <div class="upload-section">
                     <h3>Or read your own file</h3>
                     <div id="dropZone" class="drop-zone">
                         <div class="drop-zone-content">
                             <span class="drop-icon">📤</span>
-                            <h2>Drop your PDF here</h2>
-                            <p>or click Upload PDF in the header</p>
+                            <p>Drop your PDF or EPUB here</p>
                             <small>Files stay on your device — nothing is uploaded to a server</small>
                         </div>
                     </div>
@@ -53,16 +51,19 @@
             </div>
         </div>
 
-        <!-- EXISTING: Reader View (Hidden by default) -->
-        <div id="scrollContainer" class="scroll-container" style="display: none;">
+        <!-- Scroll Container for Reader -->
+        <div id="scrollContainer" class="scroll-container" style="display:none;">
             <div id="contentContainer" class="content-container"></div>
-            <div id="loadingIndicator" class="loading-indicator">
-                <div class="spinner"></div>
-                <p>Loading pages...</p>
-            </div>
+        </div>
+
+        <!-- Loading Indicator -->
+        <div id="loadingIndicator" class="loading-indicator" style="display:none;">
+            <div class="spinner"></div>
+            <p>Loading pages...</p>
         </div>
     </main>
 
+    <!-- Footer -->
     <footer class="app-footer">
         <span id="statusMessage">Ready</span>
         <span id="pageInfo">0 / 0 pages</span>
