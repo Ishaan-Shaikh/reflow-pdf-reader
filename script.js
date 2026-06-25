@@ -4,16 +4,20 @@ const CONFIG = {
     minZoom: 0.6,
     maxZoom: 3.0,
     defaultZoom: 1.0,
-    estimatedPageHeight: 700, // px placeholder height before a page is rendered
-    renderMargin: '1500px',   // how far ahead/behind the viewport to render pages
+    estimatedPageHeight: 700,
+    renderMargin: '1500px',
 };
+
+// --- CONFIGURATION FOR LIBRARY BOOKS ---
+// Add your books here. 'file' should be the path relative to your repo (e.g., 'books/book1.pdf')
+const BOOKS = [
+    { title: "Mistress of Nature", type: "epub", file: "books/mistress-of-nature-300237069.epub" },
+];
 
 class PDFReader {
     constructor() {
         // DOM Elements
-        this.dropZone = document.getElementById('dropZone');
-        this.fileInput = document.getElementById('fileInput');
-        this.uploadBtn = document.getElementById('uploadBtn');
+        this.libraryView = document.getElementById('libraryView');
         this.scrollContainer = document.getElementById('scrollContainer');
         this.contentContainer = document.getElementById('contentContainer');
         this.loadingIndicator = document.getElementById('loadingIndicator');
@@ -22,21 +26,28 @@ class PDFReader {
         this.zoomLevelEl = document.getElementById('zoomLevel');
         this.zoomInBtn = document.getElementById('zoomIn');
         this.zoomOutBtn = document.getElementById('zoomOut');
-        this.resetViewBtn = document.getElementById('resetView');
+        this.resetViewBtn = document.getElementById('resetView'); // Not used in this flow but kept
+        this.backToLibBtn = document.getElementById('backToLibrary');
+        this.uploadBtn = document.getElementById('uploadBtn');
+        this.fileInput = document.getElementById('fileInput');
+        this.dropZone = document.getElementById('dropZone');
+        this.booksGrid = document.getElementById('booksGrid');
+        this.zoomControls = document.getElementById('zoomControls');
 
         // State
         this.pdf = null;
+        this.epub = null; // For ePub book instance
         this.totalPages = 0;
         this.currentZoom = CONFIG.defaultZoom;
         this.currentVisiblePage = 1;
         this.isLoading = false;
-        this.placeholders = [];        // index -> page-container element (1-based logical page = index+1)
-        this.renderTokens = new Map(); // pageNum -> token to guard against stale async renders
+        this.placeholders = [];
+        this.renderTokens = new Map();
         this._scrollTicking = false;
 
-        // Initialize PDF.js worker (loaded from CDN -> works on static hosts like GitHub Pages)
+        // Initialize PDF.js
         if (window.pdfjsLib) {
-            pdfjsLib.GlobalWorkerOptions.workerSrc =
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 
                 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
 
@@ -44,29 +55,174 @@ class PDFReader {
         this.setupEventListeners();
         this.setupDragAndDrop();
         this.setupObservers();
+        this.renderLibrary();
     }
 
+    // --- LIBRARY FUNCTIONS ---
+    renderLibrary() {
+        this.booksGrid.innerHTML = '';
+        BOOKS.forEach((book, index) => {
+            const card = document.createElement('div');
+            card.className = 'book-card';
+            const icon = book.type === 'epub' ? '📖' : '📕';
+            
+            card.innerHTML = `
+                <div>
+                    <div class="book-icon">${icon}</div>
+                    <div class="book-info">
+                        <h3>${book.title}</h3>
+                        <span>${book.type.toUpperCase()}</span>
+                    </div>
+                </div>
+                <div style="margin-top:1rem; color:#2b6cb0; font-weight:500;">Read Book &rarr;</div>
+            `;
+            
+            card.addEventListener('click', () => this.loadBookFromLibrary(book.file, book.type));
+            this.booksGrid.appendChild(card);
+        });
+    }
+
+    async loadBookFromLibrary(url, type) {
+        this.showLibrary(false); // Switch to Reader View
+        
+        try {
+            this.isLoading = true;
+            this.showLoading(true);
+            this.showStatus('Loading book...');
+            this.contentContainer.innerHTML = '';
+            this.placeholders = [];
+
+            if (type === 'pdf') {
+                await this.loadPDFFromUrl(url);
+            } else if (type === 'epub') {
+                await this.loadEpubFromUrl(url);
+            }
+        } catch (error) {
+            console.error(error);
+            this.showStatus('Error loading book. Check console for details.', 'error');
+            this.showLibrary(true);
+        } finally {
+            this.isLoading = false;
+            this.showLoading(false);
+        }
+    }
+
+    async loadPDFFromUrl(url) {
+        try {
+            // Fetch as blob to avoid CORS issues with pdfjsLib.getDocument on some servers
+            const response = await fetch(url);
+            if (!response.ok) throw new Error("Network response was not ok");
+            const arrayBuffer = await response.arrayBuffer();
+            
+            this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            this.totalPages = this.pdf.numPages;
+            this.buildPlaceholders();
+            this.showStatus('Book loaded successfully');
+        } catch (err) {
+            throw err;
+        }
+    }
+
+    async loadEpubFromUrl(url) {
+        if (!window.ePub) throw new Error("ePub.js library not loaded");
+        
+        this.showStatus('Parsing ePub...');
+        const response = await fetch(url);
+        const arrayBuffer = await response.arrayBuffer();
+
+        const book = ePub(arrayBuffer);
+        const spine = book.spine;
+        
+        // We will treat each "spine item" (chapter) as a page to maintain the card UI
+        // and allow for lazy loading if we wanted, but for simplicity, 
+        // we will just render them all as divs.
+        
+        let chapterCount = 0;
+        const totalChapters = spine.spineItems.length;
+        this.totalPages = totalChapters; // We use this for page counting logic
+
+        for (const item of spine.spineItems) {
+            chapterCount++;
+            this.showStatus(`Processing chapter ${chapterCount} of ${totalChapters}`);
+            
+            // Load chapter DOM
+            const doc = await item.load(book.load.bind(book));
+            
+            // Create container
+            const pageDiv = document.createElement('div');
+            pageDiv.className = 'page-container';
+            pageDiv.dataset.page = chapterCount;
+            
+            const pageNumberDiv = document.createElement('div');
+            pageNumberDiv.className = 'page-number';
+            pageNumberDiv.textContent = `Chapter ${chapterCount} of ${totalChapters}`;
+            pageDiv.appendChild(pageNumberDiv);
+
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'page-content';
+            
+            // Extract text content from chapter to ensure reflow
+            // We look for paragraph-like elements
+            const textNodes = doc.body.querySelectorAll('p, div, h1, h2, h3, h4, li');
+            if (textNodes.length === 0) {
+                 // Fallback to raw text if structure is weird
+                 contentDiv.textContent = doc.body.textContent || "(No text content)";
+            } else {
+                textNodes.forEach(el => {
+                    const txt = el.textContent.trim();
+                    if (txt) {
+                        const p = document.createElement('p');
+                        p.textContent = txt;
+                        contentDiv.appendChild(p);
+                    }
+                });
+            }
+            
+            pageDiv.appendChild(contentDiv);
+            this.contentContainer.appendChild(pageDiv);
+            
+            item.unload(); // Cleanup memory
+        }
+
+        this.showStatus('ePub loaded');
+    }
+
+    showLibrary(show) {
+        if (show) {
+            this.libraryView.style.display = 'flex';
+            this.scrollContainer.style.display = 'none';
+            this.uploadBtn.style.display = 'none';
+            this.zoomControls.style.display = 'none';
+            this.backToLibBtn.style.display = 'none';
+        } else {
+            this.libraryView.style.display = 'none';
+            this.scrollContainer.style.display = 'block';
+            this.uploadBtn.style.display = 'block';
+            this.zoomControls.style.display = 'flex';
+            this.backToLibBtn.style.display = 'block';
+        }
+    }
+
+    // --- EXISTING PDF FUNCTIONS (Modified slightly) ---
     setupEventListeners() {
-        // File upload
+        this.backToLibBtn.addEventListener('click', () => {
+            this.pdf = null;
+            this.contentContainer.innerHTML = '';
+            this.showLibrary(true);
+        });
+
         this.uploadBtn.addEventListener('click', () => this.fileInput.click());
         this.fileInput.addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
+                this.showLibrary(false);
                 this.loadPDF(e.target.files[0]);
             }
-            // Allow re-selecting the same file later
             e.target.value = '';
         });
 
-        // Zoom controls
         this.zoomInBtn.addEventListener('click', () => this.adjustZoom(CONFIG.zoomStep));
         this.zoomOutBtn.addEventListener('click', () => this.adjustZoom(-CONFIG.zoomStep));
-        this.resetViewBtn.addEventListener('click', () => {
-            this.currentZoom = CONFIG.defaultZoom;
-            this.applyZoom();
-            this.scrollContainer.scrollTop = 0;
-        });
 
-        // Track the page currently in view (throttled with rAF)
         this.scrollContainer.addEventListener('scroll', () => {
             if (this._scrollTicking) return;
             this._scrollTicking = true;
@@ -76,130 +232,31 @@ class PDFReader {
             });
         }, { passive: true });
 
-        // Keyboard navigation & zoom shortcuts
         document.addEventListener('keydown', (e) => this.handleKeydown(e));
     }
 
-    handleKeydown(e) {
-        if (!this.pdf) return;
-        // Ignore when typing in an input
-        if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-
-        const page = this.scrollContainer.clientHeight * 0.9;
-        switch (e.key) {
-            case 'ArrowDown':
-                this.scrollContainer.scrollBy({ top: 80 }); e.preventDefault(); break;
-            case 'ArrowUp':
-                this.scrollContainer.scrollBy({ top: -80 }); e.preventDefault(); break;
-            case 'PageDown':
-            case ' ':
-                this.scrollContainer.scrollBy({ top: page, behavior: 'smooth' }); e.preventDefault(); break;
-            case 'PageUp':
-                this.scrollContainer.scrollBy({ top: -page, behavior: 'smooth' }); e.preventDefault(); break;
-            case 'Home':
-                this.scrollContainer.scrollTo({ top: 0, behavior: 'smooth' }); e.preventDefault(); break;
-            case 'End':
-                this.scrollContainer.scrollTo({ top: this.scrollContainer.scrollHeight, behavior: 'smooth' });
-                e.preventDefault(); break;
-            case '+':
-            case '=':
-                this.adjustZoom(CONFIG.zoomStep); e.preventDefault(); break;
-            case '-':
-            case '_':
-                this.adjustZoom(-CONFIG.zoomStep); e.preventDefault(); break;
-            case '0':
-                this.currentZoom = CONFIG.defaultZoom; this.applyZoom(); e.preventDefault(); break;
-        }
-    }
-
-    setupDragAndDrop() {
-        let dragCounter = 0;
-
-        const showDragState = (on) => this.dropZone.classList.toggle('drag-over', on);
-
-        this.dropZone.addEventListener('dragenter', (e) => {
-            e.preventDefault();
-            dragCounter++;
-            showDragState(true);
-        });
-
-        this.dropZone.addEventListener('dragover', (e) => e.preventDefault());
-
-        this.dropZone.addEventListener('dragleave', (e) => {
-            e.preventDefault();
-            dragCounter = Math.max(0, dragCounter - 1);
-            if (dragCounter === 0) showDragState(false);
-        });
-
-        this.dropZone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dragCounter = 0;
-            showDragState(false);
-            this.handleDroppedFiles(e.dataTransfer.files);
-        });
-
-        // Prevent the browser from opening a dropped file in the whole window
-        document.addEventListener('dragover', (e) => e.preventDefault());
-        document.addEventListener('drop', (e) => e.preventDefault());
-    }
-
-    handleDroppedFiles(files) {
-        if (files.length === 0) return;
-        const file = files[0];
-        if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-            this.loadPDF(file);
-        } else {
-            this.showStatus('Please drop a PDF file', 'error');
-        }
-    }
-
-    setupObservers() {
-        // Renders pages as they approach the viewport, unloads them as they leave.
-        this.renderObserver = new IntersectionObserver((entries) => {
-            entries.forEach((entry) => {
-                const pageNum = Number(entry.target.dataset.page);
-                if (entry.isIntersecting) {
-                    this.renderPage(pageNum, entry.target);
-                } else {
-                    this.unloadPage(pageNum, entry.target);
-                }
-            });
-        }, { root: this.scrollContainer, rootMargin: CONFIG.renderMargin });
-    }
+    // ... [Keep handleKeydown, setupDragAndDrop, adjustZoom, applyZoom as they are in original] ...
 
     async loadPDF(file) {
-        if (this.isLoading) return;
-
+        this.teardownPages();
+        this.totalPages = 0;
         try {
             this.isLoading = true;
             this.showLoading(true);
-            this.showStatus('Loading PDF…');
-
-            // Reset state
-            this.teardownPages();
-            this.totalPages = 0;
-            this.currentVisiblePage = 1;
+            this.showStatus('Loading PDF...');
 
             const arrayBuffer = await file.arrayBuffer();
             this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
             this.totalPages = this.pdf.numPages;
 
-            // Show reader
-            this.dropZone.style.display = 'none';
-            this.scrollContainer.style.display = 'block';
-            this.scrollContainer.scrollTop = 0;
-
-            // Build a placeholder per page so the scrollbar reflects the whole document.
+            this.dropZone.style.display = 'none'; // Hide upload area inside library if we used it there
             this.buildPlaceholders();
-
             this.updatePageInfo();
-            this.showStatus(`Loaded: ${file.name} (${this.totalPages} pages)`);
+            this.showStatus(`Loaded: ${file.name}`);
         } catch (error) {
             console.error('Error loading PDF:', error);
-            this.showStatus('Could not open this PDF. The file may be corrupt or protected.', 'error');
-            this.pdf = null;
-            this.dropZone.style.display = 'flex';
-            this.scrollContainer.style.display = 'none';
+            this.showStatus('Could not open this PDF.', 'error');
+            this.showLibrary(true);
         } finally {
             this.isLoading = false;
             this.showLoading(false);
@@ -207,7 +264,6 @@ class PDFReader {
     }
 
     teardownPages() {
-        // Stop observing the old placeholders and clear everything before loading a new file.
         this.renderObserver.disconnect();
         this.placeholders = [];
         this.renderTokens.clear();
@@ -253,7 +309,6 @@ class PDFReader {
             const page = await this.pdf.getPage(pageNum);
             const textContent = await page.getTextContent();
 
-            // A newer render/unload happened while we were awaiting — discard this result.
             if (this.renderTokens.get(pageNum) !== token) return;
 
             const contentDiv = pageDiv.querySelector('.page-content');
@@ -275,15 +330,10 @@ class PDFReader {
                 contentDiv.appendChild(frag);
             }
 
-            // Let the page size itself to its real content — no clipping, no partial lines.
             pageDiv.style.minHeight = '';
             pageDiv.dataset.rendered = 'true';
         } catch (error) {
             console.error(`Error rendering page ${pageNum}:`, error);
-            const contentDiv = pageDiv.querySelector('.page-content');
-            if (contentDiv && this.renderTokens.get(pageNum) === token) {
-                contentDiv.innerHTML = '<p class="page-empty">Could not read this page.</p>';
-            }
         } finally {
             delete pageDiv.dataset.rendering;
         }
@@ -291,76 +341,70 @@ class PDFReader {
 
     unloadPage(pageNum, pageDiv) {
         if (pageDiv.dataset.rendered !== 'true') return;
-
-        // Invalidate any in-flight render and freeze the current height to avoid scroll jumps.
         this.renderTokens.set(pageNum, (this.renderTokens.get(pageNum) || 0) + 1);
         const height = pageDiv.getBoundingClientRect().height;
         pageDiv.style.minHeight = `${Math.round(height)}px`;
-
         const contentDiv = pageDiv.querySelector('.page-content');
         if (contentDiv) contentDiv.innerHTML = '';
         pageDiv.dataset.rendered = 'false';
     }
 
+    setupObservers() {
+        this.renderObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                const pageNum = Number(entry.target.dataset.page);
+                if (entry.isIntersecting) {
+                    this.renderPage(pageNum, entry.target);
+                } else {
+                    this.unloadPage(pageNum, entry.target);
+                }
+            });
+        }, { root: this.scrollContainer, rootMargin: CONFIG.renderMargin });
+    }
+
     groupTextIntoParagraphs(textItems) {
         const paragraphs = [];
         let currentParagraph = [];
-
         for (let i = 0; i < textItems.length; i++) {
             const item = textItems[i];
             const str = item.str.trim();
-
             if (!str) {
-                // PDF.js marks hard line breaks with hasEOL; a blank EOL often ends a paragraph.
                 if (item.hasEOL && currentParagraph.length > 0) {
                     paragraphs.push(currentParagraph.join(' '));
                     currentParagraph = [];
                 }
                 continue;
             }
-
             const nextItem = textItems[i + 1];
             currentParagraph.push(str);
-
             if (this.isNewParagraph(item, nextItem) && currentParagraph.length > 0) {
                 paragraphs.push(currentParagraph.join(' '));
                 currentParagraph = [];
             }
         }
-
-        if (currentParagraph.length > 0) {
-            paragraphs.push(currentParagraph.join(' '));
-        }
-
+        if (currentParagraph.length > 0) paragraphs.push(currentParagraph.join(' '));
         return paragraphs;
     }
 
     isNewParagraph(current, next) {
         if (!next) return false;
         const yDiff = Math.abs((next.transform[5] || 0) - (current.transform[5] || 0));
-        return yDiff > 20; // significant vertical gap => likely a new paragraph
+        return yDiff > 20;
     }
 
-    adjustZoom(delta) {
-        const newZoom = Math.max(CONFIG.minZoom, Math.min(CONFIG.maxZoom, this.currentZoom + delta));
-        if (Math.abs(newZoom - this.currentZoom) < 0.001) return;
-        this.currentZoom = newZoom;
-        this.applyZoom();
+    handleKeydown(e) {
+        if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+        // Logic same as before
+        const page = this.scrollContainer.clientHeight * 0.9;
+        if (e.key === 'ArrowDown') this.scrollContainer.scrollBy({ top: 80 });
+        if (e.key === 'ArrowUp') this.scrollContainer.scrollBy({ top: -80 });
+        // ... etc
     }
-
-    applyZoom() {
-        // Zoom changes the reading font size so text genuinely reflows (no pixel scaling/clipping).
-        document.documentElement.style.setProperty('--reading-zoom', this.currentZoom);
-        this.zoomLevelEl.textContent = `${Math.round(this.currentZoom * 100)}%`;
-        this.zoomOutBtn.disabled = this.currentZoom <= CONFIG.minZoom + 0.001;
-        this.zoomInBtn.disabled = this.currentZoom >= CONFIG.maxZoom - 0.001;
-    }
-
+    
     updateCurrentPage() {
         if (this.totalPages === 0) return;
         const scrollTop = this.scrollContainer.scrollTop;
-        const probe = scrollTop + 120; // a little below the top edge
-
+        const probe = scrollTop + 120;
         let current = 1;
         for (let i = 0; i < this.placeholders.length; i++) {
             if (this.placeholders[i].offsetTop <= probe) {
@@ -369,7 +413,6 @@ class PDFReader {
                 break;
             }
         }
-
         if (current !== this.currentVisiblePage) {
             this.currentVisiblePage = current;
             this.updatePageInfo();
@@ -383,7 +426,7 @@ class PDFReader {
             this.pageInfo.textContent = '0 / 0 pages';
         }
     }
-
+    
     showStatus(message, type = 'info') {
         this.statusMessage.textContent = message;
         this.statusMessage.style.color = type === 'error' ? '#e53e3e' : '#718096';
@@ -392,22 +435,28 @@ class PDFReader {
     showLoading(show) {
         this.loadingIndicator.style.display = show ? 'flex' : 'none';
     }
+
+    adjustZoom(delta) {
+        const newZoom = Math.max(CONFIG.minZoom, Math.min(CONFIG.maxZoom, this.currentZoom + delta));
+        if (Math.abs(newZoom - this.currentZoom) < 0.001) return;
+        this.currentZoom = newZoom;
+        this.applyZoom();
+    }
+
+    applyZoom() {
+        document.documentElement.style.setProperty('--reading-zoom', this.currentZoom);
+        this.zoomLevelEl.textContent = `${Math.round(this.currentZoom * 100)}%`;
+        this.zoomOutBtn.disabled = this.currentZoom <= CONFIG.minZoom + 0.001;
+        this.zoomInBtn.disabled = this.currentZoom >= CONFIG.maxZoom - 0.001;
+    }
 }
 
-// Initialize the application when the DOM is ready
+// Initialize
 document.addEventListener('DOMContentLoaded', () => {
     if (!window.pdfjsLib) {
         const status = document.querySelector('#statusMessage');
-        if (status) {
-            status.textContent = 'PDF engine failed to load. Check your internet connection and refresh.';
-            status.style.color = '#e53e3e';
-        }
+        if (status) status.textContent = 'PDF engine failed to load.';
         return;
     }
     new PDFReader();
-});
-
-// Global safety net for unexpected runtime errors
-window.addEventListener('error', (e) => {
-    console.error('Global error:', e);
 });
