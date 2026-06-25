@@ -2,61 +2,68 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-    <title>Reflowable PDF Reader</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reflowable Book Reader</title>
     <link rel="stylesheet" href="style.css">
+    <!-- Added ePub.js support -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/epub.js/0.3.93/epub.min.js"></script>
 </head>
 <body>
-    <!-- Header / Controls -->
     <header class="app-header">
         <div class="header-content">
             <h1>📖 Reflow Reader</h1>
             <div class="controls">
-                <button id="uploadBtn" class="btn btn-primary" title="Open a PDF file">📤 Upload PDF</button>
-                <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
-                <div class="zoom-controls" role="group" aria-label="Text size">
-                    <button id="zoomOut" class="btn btn-secondary" title="Decrease text size (−)" aria-label="Decrease text size">A-</button>
-                    <span id="zoomLevel" aria-live="polite">100%</span>
-                    <button id="zoomIn" class="btn btn-secondary" title="Increase text size (+)" aria-label="Increase text size">A+</button>
+                <button id="backToLibrary" class="btn btn-secondary" style="display: none;">📚 Library</button>
+                <button id="uploadBtn" class="btn btn-primary" style="display: none;">📤 Upload PDF</button>
+                <input type="file" id="fileInput" accept=".pdf" style="display: none;">
+                <div id="zoomControls" class="zoom-controls" style="display: none;">
+                    <button id="zoomOut" class="btn btn-secondary">-</button>
+                    <span id="zoomLevel">100%</span>
+                    <button id="zoomIn" class="btn btn-secondary">+</button>
                 </div>
-                <button id="resetView" class="btn btn-secondary" title="Reset text size and scroll to top (0)">⟲ Reset</button>
             </div>
         </div>
     </header>
 
-    <!-- Main Reader Area -->
-    <main class="reader-container" id="readerContainer">
-        <!-- Drop Zone for PDF Upload -->
-        <div id="dropZone" class="drop-zone">
-            <div class="drop-zone-content">
-                <span class="drop-icon">📄</span>
-                <h2>Drop your PDF here</h2>
-                <p>or click <strong>Upload PDF</strong> above</p>
-                <small>Files stay on your device — nothing is uploaded to a server</small>
+    <main class="reader-container">
+        
+        <!-- NEW: Library View -->
+        <div id="libraryView" class="library-view">
+            <div class="library-container">
+                <h2>Choose a Book to Read</h2>
+                <p>Select a book from the collection below.</p>
+                <div id="booksGrid" class="books-grid">
+                    <!-- Books will be injected here by JS -->
+                </div>
+                <div id="uploadSection" class="upload-section">
+                    <h3>Or read your own file</h3>
+                    <div id="dropZone" class="drop-zone">
+                        <div class="drop-zone-content">
+                            <span class="drop-icon">📤</span>
+                            <h2>Drop your PDF here</h2>
+                            <p>or click Upload PDF in the header</p>
+                            <small>Files stay on your device — nothing is uploaded to a server</small>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
 
-        <!-- Virtual Scrolling Container -->
+        <!-- EXISTING: Reader View (Hidden by default) -->
         <div id="scrollContainer" class="scroll-container" style="display: none;">
-            <div id="contentContainer" class="content-container">
-                <!-- Pages will be dynamically inserted here -->
-            </div>
-            <!-- Loading indicator -->
-            <div id="loadingIndicator" class="loading-indicator" style="display: none;">
+            <div id="contentContainer" class="content-container"></div>
+            <div id="loadingIndicator" class="loading-indicator">
                 <div class="spinner"></div>
                 <p>Loading pages...</p>
             </div>
         </div>
     </main>
 
-    <!-- Footer -->
     <footer class="app-footer">
-        <div id="pageInfo">0 / 0 pages</div>
-        <div id="statusMessage">Ready</div>
+        <span id="statusMessage">Ready</span>
+        <span id="pageInfo">0 / 0 pages</span>
     </footer>
 
-    <!-- Include PDF.js from CDN -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script src="script.js"></script>
 </body>
 </html>
