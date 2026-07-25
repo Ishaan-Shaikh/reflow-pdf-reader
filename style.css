@@ -179,8 +179,8 @@ body {
   color: #2d3748;
   max-width: 100%;
   overflow-wrap: break-word;
-  word-break: break-word;
-  hyphens: auto;
+  word-break: normal;
+  hyphens: none;
 }
 .page-content p {
   margin-bottom: 1em;
