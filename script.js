@@ -10,8 +10,9 @@ const CONFIG = {
 
 // --- CONFIGURATION FOR LIBRARY BOOKS ---
 const BOOKS = [
-    { title: "Mistress of Nature", type: "pdf", file: "books/mistress-of-nature.pdf" },
     { title: "The Last Question", type: "pdf", file: "books/The-Last-Question.pdf" },
+    { title: "Understand", type: "pdf", file: "books/Understand-ted-chiang.pdf" },
+    { title: "Mistress of Nature", type: "pdf", file: "books/mistress-of-nature.pdf" },
 ];
 
 class PDFReader {
