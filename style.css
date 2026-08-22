@@ -278,10 +278,19 @@ body {
   flex-direction: column;
   justify-content: space-between;
 }
-.book-card:hover {
+.book-card:hover,
+.book-card:focus-visible {
   transform: translateY(-5px);
   box-shadow: 0 8px 15px rgba(0,0,0,0.1);
   border-color: #2b6cb0;
+}
+.book-card:focus-visible {
+  outline: none;
+}
+.book-card .read-link {
+  margin-top: 1rem;
+  color: #2b6cb0;
+  font-weight: 500;
 }
 .book-icon {
   font-size: 3rem;

@@ -65,38 +65,54 @@ class PDFReader {
         BOOKS.forEach((book, index) => {
             const card = document.createElement('div');
             card.className = 'book-card';
+            card.setAttribute('role', 'button');
+            card.tabIndex = 0;
             const icon = book.type === 'epub' ? '📖' : '📕';
-            
-            card.innerHTML = `
-                <div>
-                    <div class="book-icon">${icon}</div>
-                    <div class="book-info">
-                        <h3>${book.title}</h3>
-                        <span>${book.type.toUpperCase()}</span>
-                    </div>
-                </div>
-                <div style="margin-top:1rem; color:#2b6cb0; font-weight:500;">Read Book &rarr;</div>
-            `;
-            
-            card.addEventListener('click', () => this.loadBookFromLibrary(book.file, book.type));
+
+            const top = document.createElement('div');
+            const iconDiv = document.createElement('div');
+            iconDiv.className = 'book-icon';
+            iconDiv.textContent = icon;
+            const info = document.createElement('div');
+            info.className = 'book-info';
+            const title = document.createElement('h3');
+            title.textContent = book.title;
+            const typeSpan = document.createElement('span');
+            typeSpan.textContent = book.type.toUpperCase();
+            info.append(title, typeSpan);
+            top.append(iconDiv, info);
+
+            const readLink = document.createElement('div');
+            readLink.className = 'read-link';
+            readLink.textContent = 'Read Book →';
+
+            card.append(top, readLink);
+
+            const open = () => this.loadBookFromLibrary(book.file, book.type);
+            card.addEventListener('click', open);
+            card.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    open();
+                }
+            });
             this.booksGrid.appendChild(card);
         });
     }
 
     async loadBookFromLibrary(url, type) {
-        this.showLibrary(false); 
-        
+        this.showLibrary(false);
+
         try {
             this.isLoading = true;
+            this.teardownPages();
             this.showLoading(true);
             this.showStatus('Loading book...');
-            this.contentContainer.innerHTML = '';
-            this.placeholders = [];
 
             if (type === 'pdf') {
                 await this.loadPDFFromUrl(url);
             } else if (type === 'epub') {
-                await this.loadEpubFromUrl(url);
+                await this.loadEpub(url);
             }
         } catch (error) {
             console.error(error);
@@ -109,29 +125,20 @@ class PDFReader {
     }
 
     async loadPDFFromUrl(url) {
-        try {
-            const response = await fetch(url);
-            if (!response.ok) throw new Error("Network response was not ok");
-            const arrayBuffer = await response.arrayBuffer();
-            
-            this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-            this.totalPages = this.pdf.numPages;
-            this.buildPlaceholders();
-            this.showStatus('Book loaded successfully');
-        } catch (err) {
-            throw err;
-        }
+        const response = await fetch(url);
+        if (!response.ok) throw new Error("Network response was not ok");
+        const arrayBuffer = await response.arrayBuffer();
+        await this.loadPDFFromData(arrayBuffer, url.split('/').pop());
     }
 
-    async loadEpubFromUrl(url) {
+    async loadEpub(source) {
         if (!window.ePub) throw new Error("ePub.js library not loaded");
-        
+
         this.showStatus('Parsing ePub...');
-        
-        // FIXED: Pass URL directly to ePub.js instead of manual fetch
-        const book = ePub(url);
+        this.epub = ePub(source);
+        const book = this.epub;
         await book.ready;
-        
+
         const spine = book.spine;
         let chapterCount = 0;
         const totalChapters = spine.spineItems.length;
@@ -140,13 +147,13 @@ class PDFReader {
         for (const item of spine.spineItems) {
             chapterCount++;
             this.showStatus(`Processing chapter ${chapterCount} of ${totalChapters}`);
-            
+
             const doc = await item.load(book.load.bind(book));
-            
+
             const pageDiv = document.createElement('div');
             pageDiv.className = 'page-container';
             pageDiv.dataset.page = chapterCount;
-            
+
             const pageNumberDiv = document.createElement('div');
             pageNumberDiv.className = 'page-number';
             pageNumberDiv.textContent = `Chapter ${chapterCount} of ${totalChapters}`;
@@ -154,7 +161,7 @@ class PDFReader {
 
             const contentDiv = document.createElement('div');
             contentDiv.className = 'page-content';
-            
+
             const textNodes = doc.body ? doc.body.querySelectorAll('p, div, h1, h2, h3, h4, li') : doc.querySelectorAll('p, div, h1, h2, h3, h4, li');
             if (textNodes.length === 0) {
                 contentDiv.textContent = (doc.body ? doc.body.textContent : doc.textContent) || "(No text content)";
@@ -168,13 +175,14 @@ class PDFReader {
                     }
                 });
             }
-            
+
             pageDiv.appendChild(contentDiv);
             this.contentContainer.appendChild(pageDiv);
-            
+
             item.unload();
         }
 
+        this.updatePageInfo();
         this.showStatus('ePub loaded');
     }
 
@@ -195,17 +203,13 @@ class PDFReader {
     }
 
     setupEventListeners() {
-        this.backToLibBtn.addEventListener('click', () => {
-            this.pdf = null;
-            this.contentContainer.innerHTML = '';
-            this.showLibrary(true);
-        });
+        this.backToLibBtn.addEventListener('click', () => this.returnToLibrary());
 
         this.uploadBtn.addEventListener('click', () => this.fileInput.click());
         this.fileInput.addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
                 this.showLibrary(false);
-                this.loadPDF(e.target.files[0]);
+                this.loadFile(e.target.files[0]);
             }
             e.target.value = '';
         });
@@ -226,6 +230,8 @@ class PDFReader {
                 this.updateCurrentPage();
             });
         }, { passive: true });
+
+        this.scrollContainer.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
 
         document.addEventListener('keydown', (e) => this.handleKeydown(e));
     }
@@ -257,29 +263,34 @@ class PDFReader {
             const files = dt.files;
             if (files.length > 0) {
                 self.showLibrary(false);
-                self.loadPDF(files[0]);
+                self.loadFile(files[0]);
             }
         }, false);
     }
 
-    async loadPDF(file) {
+    isEpubFile(file) {
+        return /\.epub$/i.test(file.name) || file.type === 'application/epub+zip';
+    }
+
+    async loadFile(file) {
         this.teardownPages();
         this.totalPages = 0;
         try {
             this.isLoading = true;
             this.showLoading(true);
-            this.showStatus('Loading PDF...');
 
-            const arrayBuffer = await file.arrayBuffer();
-            this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-            this.totalPages = this.pdf.numPages;
-
-            this.buildPlaceholders();
-            this.updatePageInfo();
-            this.showStatus(`Loaded: ${file.name}`);
+            if (this.isEpubFile(file)) {
+                this.showStatus('Loading EPUB...');
+                const arrayBuffer = await file.arrayBuffer();
+                await this.loadEpub(arrayBuffer);
+            } else {
+                this.showStatus('Loading PDF...');
+                const arrayBuffer = await file.arrayBuffer();
+                await this.loadPDFFromData(arrayBuffer, file.name);
+            }
         } catch (error) {
-            console.error('Error loading PDF:', error);
-            this.showStatus('Could not open this PDF.', 'error');
+            console.error(`Error loading ${file.name}:`, error);
+            this.showStatus('Could not open this file.', 'error');
             this.showLibrary(true);
         } finally {
             this.isLoading = false;
@@ -287,11 +298,39 @@ class PDFReader {
         }
     }
 
+    async loadPDFFromData(arrayBuffer, name) {
+        this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        this.totalPages = this.pdf.numPages;
+
+        this.buildPlaceholders();
+        this.updatePageInfo();
+        this.updateCurrentPage();
+        this.showStatus(`Loaded: ${name}`);
+    }
+
     teardownPages() {
         if (this.renderObserver) this.renderObserver.disconnect();
         this.placeholders = [];
         this.renderTokens.clear();
         this.contentContainer.innerHTML = '';
+    }
+
+    returnToLibrary() {
+        this.teardownPages();
+        if (this.pdf) {
+            this.pdf.destroy();
+            this.pdf = null;
+        }
+        if (this.epub) {
+            this.epub.destroy();
+            this.epub = null;
+        }
+        this.totalPages = 0;
+        this.currentVisiblePage = 1;
+        this.updatePageInfo();
+        this.scrollContainer.scrollTop = 0;
+        this.showStatus('Ready');
+        this.showLibrary(true);
     }
 
     buildPlaceholders() {
@@ -418,8 +457,37 @@ class PDFReader {
 
     handleKeydown(e) {
         if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-        if (e.key === 'ArrowDown') this.scrollContainer.scrollBy({ top: 80 });
-        if (e.key === 'ArrowUp') this.scrollContainer.scrollBy({ top: -80 });
+        const inReader = this.scrollContainer.style.display !== 'none';
+        if (e.key === 'Escape' && inReader) {
+            this.returnToLibrary();
+            return;
+        }
+        if (!inReader) return;
+        switch (e.key) {
+            case 'ArrowDown': this.scrollContainer.scrollBy({ top: 80 }); break;
+            case 'ArrowUp': this.scrollContainer.scrollBy({ top: -80 }); break;
+            case 'PageDown': this.scrollContainer.scrollBy({ top: this.scrollContainer.clientHeight * 0.9 }); break;
+            case 'PageUp': this.scrollContainer.scrollBy({ top: -this.scrollContainer.clientHeight * 0.9 }); break;
+            case 'Home': this.scrollToPage(1); break;
+            case 'End': this.scrollToPage(this.totalPages); break;
+        }
+    }
+
+    scrollToPage(pageNum) {
+        if (pageNum < 1 || pageNum > this.placeholders.length || !this.placeholders.length) return;
+        const target = this.placeholders[pageNum - 1];
+        this.currentVisiblePage = pageNum;
+        this.updatePageInfo();
+        this.scrollContainer.scrollTo({
+            top: Math.max(0, target.offsetTop + this.contentContainer.offsetTop - 16),
+            behavior: 'smooth',
+        });
+    }
+
+    handleWheel(e) {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+        this.adjustZoom(e.deltaY < 0 ? CONFIG.zoomStep : -CONFIG.zoomStep);
     }
 
     updateCurrentPage() {
