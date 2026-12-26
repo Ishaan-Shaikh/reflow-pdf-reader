@@ -175,6 +175,7 @@ class PDFReader {
         this.resetViewBtn = document.getElementById('resetView');
         this.backToLibBtn = document.getElementById('backToLibrary');
         this.uploadBtn = document.getElementById('uploadBtn');
+        this.themeToggle = document.getElementById('themeToggle');
         this.fileInput = document.getElementById('fileInput');
         this.dropZone = document.getElementById('dropZone');
         this.readerDropOverlay = document.getElementById('readerDropOverlay');
@@ -195,6 +196,15 @@ class PDFReader {
         this.placeholders = [];
         this.renderTokens = new Map();
         this._scrollTicking = false;
+        this.currentBookKey = null;
+        this.currentBookName = null;
+        this.currentBookSize = 0;
+        this._saveTimer = null;
+        this._zoomAnchorRaf = null;
+        this._zoomAnchorTimer = null;
+        this._zoomAnchorToken = 0;
+        this.explicitTheme = null;
+        this.darkModeQuery = null;
 
         // Initialize PDF.js
         if (window.pdfjsLib) {
@@ -202,7 +212,8 @@ class PDFReader {
                 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
 
-        this.applyZoom();
+        this.initTheme();
+        this.applyZoom({ preservePosition: false, clearPlaceholderHeights: false, save: false });
         this.setupEventListeners();
         this.setupDragAndDrop();
         this.setupObservers();
@@ -251,6 +262,10 @@ class PDFReader {
     }
 
     beginLoad() {
+        this.saveReadingState();
+        this.clearScheduledSave();
+        this.clearZoomAnchorAdjustments();
+        this.currentBookKey = null;
         const generation = ++this.loadGeneration;
         this.destroyCurrentBook();
         this.teardownPages();
@@ -290,6 +305,155 @@ class PDFReader {
             this.epub = null;
         }
         this.epubSpineItems = [];
+    }
+
+    readStorage(key) {
+        try {
+            const raw = window.localStorage.getItem(key);
+            if (raw === null) return null;
+            return JSON.parse(raw);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    writeStorage(key, value) {
+        try {
+            window.localStorage.setItem(key, JSON.stringify(value));
+        } catch (error) {
+            // localStorage may be unavailable or full; reading should still work.
+        }
+    }
+
+    makeBookKey(name, size) {
+        return `reflow-reader:book:${encodeURIComponent(name || 'Untitled')}:${size || 0}`;
+    }
+
+    getSourceSize(source) {
+        if (source && Number.isFinite(source.byteLength)) return source.byteLength;
+        if (source && Number.isFinite(source.size)) return source.size;
+        return 0;
+    }
+
+    prepareBook(name, size) {
+        this.currentBookName = name || 'Untitled';
+        this.currentBookSize = Number.isFinite(Number(size)) ? Number(size) : 0;
+        this.currentBookKey = this.makeBookKey(this.currentBookName, this.currentBookSize);
+
+        const saved = this.readStorage(this.currentBookKey);
+        let zoom = CONFIG.defaultZoom;
+        if (saved && typeof saved === 'object' && Number.isFinite(saved.zoom)) {
+            zoom = Math.max(CONFIG.minZoom, Math.min(CONFIG.maxZoom, saved.zoom));
+        }
+        this.currentZoom = zoom;
+        this.applyZoom({ preservePosition: false, clearPlaceholderHeights: false, save: false });
+        return (saved && typeof saved === 'object') ? saved : null;
+    }
+
+    restoreReadingPosition(saved) {
+        if (!saved || !this.placeholders.length) return;
+        let top = 0;
+        const page = Number(saved.page);
+        if (Number.isFinite(page) && page >= 1 && page <= this.placeholders.length) {
+            const target = this.placeholders[page - 1];
+            const offset = Number.isFinite(saved.offset) ? saved.offset : 0;
+            top = target.offsetTop + offset;
+        } else if (Number.isFinite(saved.scrollTop)) {
+            top = saved.scrollTop;
+        }
+        this.scrollContainer.scrollTop = Math.max(0, top);
+        this.updateCurrentPage();
+    }
+
+    saveReadingState() {
+        if (!this.currentBookKey) return;
+        const scrollTop = this.scrollContainer.scrollTop;
+        let page = this.currentVisiblePage;
+        let offset = scrollTop;
+        if (this.placeholders.length > 0) {
+            const probe = scrollTop + 120;
+            let index = 0;
+            for (let i = 0; i < this.placeholders.length; i++) {
+                if (this.placeholders[i].offsetTop <= probe) {
+                    index = i;
+                } else {
+                    break;
+                }
+            }
+            page = index + 1;
+            offset = scrollTop - this.placeholders[index].offsetTop;
+        }
+        this.writeStorage(this.currentBookKey, {
+            zoom: this.currentZoom,
+            page,
+            offset,
+            scrollTop,
+        });
+    }
+
+    scheduleSaveReadingState() {
+        if (!this.currentBookKey) return;
+        if (this._saveTimer) clearTimeout(this._saveTimer);
+        this._saveTimer = setTimeout(() => {
+            this._saveTimer = null;
+            this.saveReadingState();
+        }, 200);
+    }
+
+    clearScheduledSave() {
+        if (this._saveTimer) {
+            clearTimeout(this._saveTimer);
+            this._saveTimer = null;
+        }
+    }
+
+    initTheme() {
+        if (window.matchMedia) {
+            this.darkModeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        }
+        const saved = this.readStorage('reflow-reader:theme');
+        this.explicitTheme = (saved === 'light' || saved === 'dark') ? saved : null;
+        this.applyTheme();
+
+        if (this.darkModeQuery) {
+            const onChange = () => {
+                if (!this.explicitTheme) this.applyTheme();
+            };
+            if (this.darkModeQuery.addEventListener) {
+                this.darkModeQuery.addEventListener('change', onChange);
+            } else if (this.darkModeQuery.addListener) {
+                this.darkModeQuery.addListener(onChange);
+            }
+        }
+        if (this.themeToggle) {
+            this.themeToggle.addEventListener('click', () => this.toggleTheme());
+        }
+    }
+
+    isDarkTheme() {
+        if (this.explicitTheme) return this.explicitTheme === 'dark';
+        if (this.darkModeQuery) return this.darkModeQuery.matches;
+        return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    }
+
+    applyTheme() {
+        if (this.explicitTheme) {
+            document.documentElement.dataset.theme = this.explicitTheme;
+        } else {
+            document.documentElement.removeAttribute('data-theme');
+        }
+        if (this.themeToggle) {
+            const dark = this.isDarkTheme();
+            this.themeToggle.textContent = dark ? '☀️ Light' : '🌙 Dark';
+            this.themeToggle.setAttribute('aria-pressed', dark ? 'true' : 'false');
+            this.themeToggle.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+        }
+    }
+
+    toggleTheme() {
+        this.explicitTheme = this.isDarkTheme() ? 'light' : 'dark';
+        this.writeStorage('reflow-reader:theme', this.explicitTheme);
+        this.applyTheme();
     }
 
     createEpubError(kind, detail) {
@@ -433,8 +597,10 @@ class PDFReader {
             this.epubSpineItems = items;
             this.bookType = 'epub';
             this.totalPages = items.length;
+            const saved = this.prepareBook(name || 'EPUB', this.getSourceSize(source));
             this.buildPlaceholders();
             this.updatePageInfo();
+            this.restoreReadingPosition(saved);
             this.updateCurrentPage();
             this.showStatus(`Loaded: ${name || 'EPUB'}`);
         } catch (error) {
@@ -489,12 +655,15 @@ class PDFReader {
             requestAnimationFrame(() => {
                 this._scrollTicking = false;
                 this.updateCurrentPage();
+                this.scheduleSaveReadingState();
             });
         }, { passive: true });
 
         this.scrollContainer.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
 
         document.addEventListener('keydown', (e) => this.handleKeydown(e));
+        window.addEventListener('beforeunload', () => this.saveReadingState());
+        window.addEventListener('pagehide', () => this.saveReadingState());
     }
 
     setupDragAndDrop() {
@@ -640,9 +809,11 @@ class PDFReader {
         this.pdf = pdf;
         this.bookType = 'pdf';
         this.totalPages = pdf.numPages;
+        const saved = this.prepareBook(name || 'PDF', this.getSourceSize(arrayBuffer));
 
         this.buildPlaceholders();
         this.updatePageInfo();
+        this.restoreReadingPosition(saved);
         this.updateCurrentPage();
         this.showStatus(`Loaded: ${name}`);
     }
@@ -655,6 +826,10 @@ class PDFReader {
     }
 
     returnToLibrary() {
+        this.saveReadingState();
+        this.clearScheduledSave();
+        this.clearZoomAnchorAdjustments();
+        this.currentBookKey = null;
         this.loadGeneration++;
         this.destroyCurrentBook();
         this.teardownPages();
@@ -909,12 +1084,71 @@ class PDFReader {
 
     showStatus(message, type = 'info') {
         this.statusMessage.textContent = message;
-        this.statusMessage.style.color = type === 'error' ? '#e53e3e' : '#718096';
+        this.statusMessage.classList.toggle('status-error', type === 'error');
     }
 
     showLoading(show, text) {
         if (text && this.loadingText) this.loadingText.textContent = text;
         this.loadingIndicator.style.display = show ? 'flex' : 'none';
+    }
+
+    clearZoomAnchorAdjustments() {
+        if (this._zoomAnchorRaf) {
+            cancelAnimationFrame(this._zoomAnchorRaf);
+            this._zoomAnchorRaf = null;
+        }
+        if (this._zoomAnchorTimer) {
+            clearTimeout(this._zoomAnchorTimer);
+            this._zoomAnchorTimer = null;
+        }
+        this._zoomAnchorToken++;
+    }
+
+    captureZoomAnchor() {
+        if (!this.placeholders.length) return null;
+        const containerRect = this.scrollContainer.getBoundingClientRect();
+        const visibleTop = containerRect.top + 4;
+        const visibleBottom = containerRect.bottom - 4;
+        const blocks = this.contentContainer.querySelectorAll(
+            '.page-container[data-rendered="true"] .page-content > *'
+        );
+        for (const el of blocks) {
+            if (el.classList.contains('page-empty')) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.height <= 0) continue;
+            if (rect.bottom > visibleTop && rect.top < visibleBottom) {
+                return { el, offset: rect.top - containerRect.top };
+            }
+        }
+        return null;
+    }
+
+    restoreZoomAnchor(anchor) {
+        if (!anchor || !anchor.el) return;
+        const token = ++this._zoomAnchorToken;
+        let expectedScrollTop = this.scrollContainer.scrollTop;
+        const adjust = () => {
+            if (token !== this._zoomAnchorToken) return;
+            if (!anchor.el.isConnected) return;
+            if (Math.abs(this.scrollContainer.scrollTop - expectedScrollTop) > 1) return;
+            const containerRect = this.scrollContainer.getBoundingClientRect();
+            const currentOffset = anchor.el.getBoundingClientRect().top - containerRect.top;
+            const delta = currentOffset - anchor.offset;
+            if (Math.abs(delta) > 0.5) {
+                this.scrollContainer.scrollTop += delta;
+                expectedScrollTop = this.scrollContainer.scrollTop;
+            }
+        };
+        adjust();
+        this._zoomAnchorRaf = requestAnimationFrame(() => {
+            this._zoomAnchorRaf = null;
+            adjust();
+        });
+        if (this._zoomAnchorTimer) clearTimeout(this._zoomAnchorTimer);
+        this._zoomAnchorTimer = setTimeout(() => {
+            this._zoomAnchorTimer = null;
+            adjust();
+        }, 200);
     }
 
     adjustZoom(delta) {
@@ -924,11 +1158,25 @@ class PDFReader {
         this.applyZoom();
     }
 
-    applyZoom() {
+    applyZoom(options = {}) {
+        const preservePosition = options.preservePosition !== false;
+        const clearPlaceholderHeights = options.clearPlaceholderHeights !== false;
+        const save = options.save !== false;
+
+        const anchor = preservePosition ? this.captureZoomAnchor() : null;
+        if (clearPlaceholderHeights) {
+            for (const pageDiv of this.placeholders) {
+                if (pageDiv.dataset.rendered !== 'true') {
+                    pageDiv.style.minHeight = '';
+                }
+            }
+        }
         document.documentElement.style.setProperty('--reading-zoom', this.currentZoom);
         this.zoomLevelEl.textContent = `${Math.round(this.currentZoom * 100)}%`;
         this.zoomOutBtn.disabled = this.currentZoom <= CONFIG.minZoom + 0.001;
         this.zoomInBtn.disabled = this.currentZoom >= CONFIG.maxZoom - 0.001;
+        if (anchor) this.restoreZoomAnchor(anchor);
+        if (save) this.saveReadingState();
     }
 }
 

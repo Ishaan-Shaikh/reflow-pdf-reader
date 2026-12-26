@@ -18,6 +18,7 @@
             <div class="controls">
                 <button id="backToLibrary" class="btn btn-secondary" style="display:none;">← Library</button>
                 <button id="uploadBtn" class="btn btn-primary">📤 Upload File</button>
+                <button id="themeToggle" class="btn btn-secondary theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">🌙 Dark</button>
                 <input type="file" id="fileInput" accept=".pdf,.epub,application/pdf,application/epub+zip" style="display:none;">
                 <div id="zoomControls" class="zoom-controls" style="display:none;">
                     <button id="zoomOut" class="btn btn-secondary" aria-label="Zoom out">-</button>
@@ -35,7 +36,7 @@
         <div id="libraryView" class="library-view">
             <div class="library-container">
                 <h2>Choose a Book to Read</h2>
-                <p style="color:#718096; margin-bottom: 1.5rem;">Select a book from the collection below.</p>
+                <p class="library-subtitle">Select a book from the collection below.</p>
                 <div id="booksGrid" class="books-grid"></div>
                 
                 <div class="upload-section">
