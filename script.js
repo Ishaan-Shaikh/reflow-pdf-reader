@@ -354,7 +354,10 @@ class PDFReader {
     }
 
     async loadPDFFromData(arrayBuffer, name) {
-        this.pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        this.pdf = await pdfjsLib.getDocument({
+            data: arrayBuffer,
+            isEvalSupported: false,
+        }).promise;
         this.totalPages = this.pdf.numPages;
 
         this.buildPlaceholders();
