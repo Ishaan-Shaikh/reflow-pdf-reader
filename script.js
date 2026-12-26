@@ -203,6 +203,8 @@ class PDFReader {
         this._zoomAnchorRaf = null;
         this._zoomAnchorTimer = null;
         this._zoomAnchorToken = 0;
+        this._pendingJump = null;
+        this._pendingJumpAlign = null;
         this.explicitTheme = null;
         this.darkModeQuery = null;
 
@@ -265,6 +267,7 @@ class PDFReader {
         this.saveReadingState();
         this.clearScheduledSave();
         this.clearZoomAnchorAdjustments();
+        this.clearPendingPageJump();
         this.currentBookKey = null;
         const generation = ++this.loadGeneration;
         this.destroyCurrentBook();
@@ -677,7 +680,12 @@ class PDFReader {
             });
         }, { passive: true });
 
-        this.scrollContainer.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
+        this.scrollContainer.addEventListener('wheel', (e) => {
+            if (!e.ctrlKey) this.clearPendingPageJump();
+            this.handleWheel(e);
+        }, { passive: false });
+        this.scrollContainer.addEventListener('pointerdown', () => this.clearPendingPageJump(), { passive: true });
+        this.scrollContainer.addEventListener('touchstart', () => this.clearPendingPageJump(), { passive: true });
 
         document.addEventListener('keydown', (e) => this.handleKeydown(e));
         window.addEventListener('beforeunload', () => this.saveReadingState());
@@ -850,6 +858,7 @@ class PDFReader {
         this.saveReadingState();
         this.clearScheduledSave();
         this.clearZoomAnchorAdjustments();
+        this.clearPendingPageJump();
         this.currentBookKey = null;
         this.loadGeneration++;
         this.destroyCurrentBook();
@@ -917,6 +926,7 @@ class PDFReader {
 
             pageDiv.style.minHeight = '';
             pageDiv.dataset.rendered = 'true';
+            if (this._pendingJumpAlign) this._pendingJumpAlign();
         } catch (error) {
             if (generation !== this.loadGeneration) return;
             console.error(`Error rendering ${this.bookType === 'epub' ? 'chapter' : 'page'} ${pageNum}:`, error);
@@ -1044,24 +1054,59 @@ class PDFReader {
         }
         if (!inReader) return;
         switch (e.key) {
-            case 'ArrowDown': this.scrollContainer.scrollBy({ top: 80 }); break;
-            case 'ArrowUp': this.scrollContainer.scrollBy({ top: -80 }); break;
-            case 'PageDown': this.scrollContainer.scrollBy({ top: this.scrollContainer.clientHeight * 0.9 }); break;
-            case 'PageUp': this.scrollContainer.scrollBy({ top: -this.scrollContainer.clientHeight * 0.9 }); break;
+            case 'ArrowDown': this.clearPendingPageJump(); this.scrollContainer.scrollBy({ top: 80 }); break;
+            case 'ArrowUp': this.clearPendingPageJump(); this.scrollContainer.scrollBy({ top: -80 }); break;
+            case 'PageDown': this.clearPendingPageJump(); this.scrollContainer.scrollBy({ top: this.scrollContainer.clientHeight * 0.9 }); break;
+            case 'PageUp': this.clearPendingPageJump(); this.scrollContainer.scrollBy({ top: -this.scrollContainer.clientHeight * 0.9 }); break;
             case 'Home': this.scrollToPage(1); break;
             case 'End': this.scrollToPage(this.totalPages); break;
         }
     }
 
+    clearPendingPageJump() {
+        const jump = this._pendingJump;
+        if (!jump) return;
+        this._pendingJump = null;
+        this._pendingJumpAlign = null;
+        if (jump.raf) cancelAnimationFrame(jump.raf);
+        if (jump.timer) clearTimeout(jump.timer);
+    }
+
     scrollToPage(pageNum) {
         if (pageNum < 1 || pageNum > this.placeholders.length || !this.placeholders.length) return;
-        const target = this.placeholders[pageNum - 1];
+        this.clearPendingPageJump();
+
+        const generation = this.loadGeneration;
+        const jump = { raf: null, timer: null };
+        const align = () => {
+            if (this._pendingJump !== jump) return;
+            if (generation !== this.loadGeneration) {
+                this.clearPendingPageJump();
+                return;
+            }
+            const target = this.placeholders[pageNum - 1];
+            if (!target) return;
+            const top = Math.max(0, target.offsetTop + this.contentContainer.offsetTop - 16);
+            if (Math.abs(this.scrollContainer.scrollTop - top) > 0.5) {
+                // Jump instantly so rendered neighbour heights cannot shift the target
+                // while a smooth scroll is in progress.
+                this.scrollContainer.scrollTop = top;
+            }
+            this.currentVisiblePage = pageNum;
+            this.updatePageInfo();
+        };
+
+        this._pendingJump = jump;
+        this._pendingJumpAlign = align;
         this.currentVisiblePage = pageNum;
         this.updatePageInfo();
-        this.scrollContainer.scrollTo({
-            top: Math.max(0, target.offsetTop + this.contentContainer.offsetTop - 16),
-            behavior: 'smooth',
+        align();
+        jump.raf = requestAnimationFrame(() => {
+            jump.raf = null;
+            align();
         });
+        // Keep re-aligning while nearby pages render and change height, then stop.
+        jump.timer = setTimeout(() => this.clearPendingPageJump(), 1000);
     }
 
     handleWheel(e) {
