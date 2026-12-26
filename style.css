@@ -381,9 +381,17 @@ body {
   border-top: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
   font-size: 0.9rem;
   color: var(--text-muted);
   flex-shrink: 0;
+}
+#statusMessage {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 #statusMessage.status-error {
   color: var(--error);

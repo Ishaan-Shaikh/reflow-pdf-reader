@@ -477,11 +477,29 @@ class PDFReader {
 
     getLoadErrorMessage(error, format = this.bookType) {
         if (error && error.userMessage) return error.userMessage;
+        const name = error && error.name ? String(error.name) : '';
+        const message = error && error.message ? String(error.message) : String(error || '');
+
         if (format === 'epub') {
             const normalized = this.normalizeEpubError(error);
             return normalized.userMessage;
         }
-        return 'Could not open this file.';
+        if (name === 'PasswordException' || (error && (error.code === 1 || error.code === 2)) ||
+            /password/i.test(message)) {
+            if (error && error.code === 2) {
+                return 'This PDF is password-protected (the supplied password is incorrect).';
+            }
+            return 'This PDF is password-protected and cannot be opened.';
+        }
+        if (name === 'InvalidPDFException' ||
+            /invalid pdf|invalid pdf structure|missing pdf header|not a pdf|corrupt/i.test(message)) {
+            return 'This PDF appears to be corrupted or is not a valid PDF file.';
+        }
+        if (name === 'MissingPDFException' ||
+            /missing pdf|network response was not ok|failed to fetch|load failed|networkerror/i.test(message)) {
+            return 'Could not load the PDF file. Check that the file is available and try again.';
+        }
+        return 'Could not open this PDF file.';
     }
 
     async validateEpubArchive(source) {
@@ -799,6 +817,9 @@ class PDFReader {
         let pdf;
         try {
             pdf = await loadingTask.promise;
+        } catch (error) {
+            this.destroyQuietly(loadingTask);
+            throw error;
         } finally {
             if (this.pdfLoadingTask === loadingTask) this.pdfLoadingTask = null;
         }
