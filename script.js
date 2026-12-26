@@ -15,6 +15,150 @@ const BOOKS = [
     { title: "Mistress of Nature", type: "pdf", file: "books/mistress-of-nature.pdf" },
 ];
 
+// --- SAFE EPUB CHAPTER CONTENT BUILDER ---
+const EPUB_SKIP_TAGS = new Set([
+    'HEAD', 'TITLE', 'META', 'LINK', 'BASE', 'SCRIPT', 'STYLE', 'NOSCRIPT',
+    'TEMPLATE', 'SVG', 'IMG', 'PICTURE', 'IFRAME', 'OBJECT', 'EMBED', 'VIDEO',
+    'AUDIO', 'CANVAS', 'SOURCE', 'TRACK', 'MAP', 'AREA', 'INPUT', 'BUTTON',
+    'SELECT', 'TEXTAREA', 'FORM',
+]);
+
+const EPUB_BLOCK_TAGS = new Set([
+    'HTML', 'BODY', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER',
+    'ASIDE', 'NAV', 'ADDRESS', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+    'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'HR', 'FIGURE', 'FIGCAPTION',
+    'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'CAPTION', 'DL',
+    'DT', 'DD', 'DETAILS', 'SUMMARY', 'FIELDSET', 'LEGEND', 'HGROUP', 'CENTER',
+]);
+
+const EPUB_OUTPUT_TAGS = {
+    H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4', H5: 'h5', H6: 'h6',
+    P: 'p', UL: 'ul', OL: 'ol', LI: 'li', BLOCKQUOTE: 'blockquote',
+    PRE: 'pre', HR: 'hr', FIGURE: 'figure', FIGCAPTION: 'figcaption',
+};
+
+function epubOutputTag(tagName) {
+    if (EPUB_OUTPUT_TAGS[tagName]) return EPUB_OUTPUT_TAGS[tagName];
+    if (['TD', 'TH', 'DT', 'DD', 'ADDRESS', 'SUMMARY', 'LEGEND', 'CAPTION'].includes(tagName)) {
+        return 'p';
+    }
+    return 'div';
+}
+
+function buildEpubChapterFragment(sourceDoc, targetDoc = document) {
+    const fragment = targetDoc.createDocumentFragment();
+    const root = sourceDoc && (sourceDoc.body || sourceDoc.documentElement || sourceDoc);
+    if (!root) return fragment;
+
+    const tagOf = (node) => (node && node.tagName ? node.tagName.toUpperCase() : '');
+
+    const isSkipped = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        if (EPUB_SKIP_TAGS.has(tagOf(node))) return true;
+        if (node.hasAttribute && node.hasAttribute('hidden')) return true;
+        return false;
+    };
+
+    const isBlock = (node) => node && node.nodeType === 1 && EPUB_BLOCK_TAGS.has(tagOf(node));
+
+    const containsBlock = (node) => {
+        if (!node || node.nodeType !== 1 || isSkipped(node)) return false;
+        for (const child of node.childNodes) {
+            if (child.nodeType === 1 && (isBlock(child) || containsBlock(child))) return true;
+        }
+        return false;
+    };
+
+    const inlineText = (node) => {
+        if (!node) return '';
+        if (node.nodeType === 3) return node.nodeValue || '';
+        if (node.nodeType !== 1 || isSkipped(node)) return '';
+        if (tagOf(node) === 'BR') return ' ';
+        let out = '';
+        for (const child of node.childNodes) {
+            if (child.nodeType === 1 && isBlock(child)) {
+                out += ` ${inlineText(child)} `;
+            } else {
+                out += inlineText(child);
+            }
+        }
+        return out;
+    };
+
+    const normalize = (text) => text.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const makeTextElement = (tag, text) => {
+        const el = targetDoc.createElement(tag);
+        el.textContent = text;
+        return el;
+    };
+
+    const processContainer = (node, target) => {
+        let buffer = '';
+        const targetTag = tagOf(target);
+        const flush = () => {
+            const text = normalize(buffer);
+            buffer = '';
+            if (!text) return;
+            if (targetTag === 'UL' || targetTag === 'OL') {
+                target.appendChild(makeTextElement('li', text));
+            } else {
+                target.appendChild(makeTextElement('p', text));
+            }
+        };
+
+        for (const child of node.childNodes) {
+            if (child.nodeType === 3) {
+                buffer += child.nodeValue || '';
+                continue;
+            }
+            if (child.nodeType !== 1 || isSkipped(child)) continue;
+            const tag = tagOf(child);
+            if (tag === 'BR') {
+                buffer += ' ';
+                continue;
+            }
+            if (isBlock(child) || containsBlock(child)) {
+                flush();
+                appendBlock(child, target);
+            } else {
+                buffer += inlineText(child);
+            }
+        }
+        flush();
+    };
+
+    const appendBlock = (node, target) => {
+        if (!node || node.nodeType !== 1 || isSkipped(node)) return;
+        const tag = tagOf(node);
+        if (tag === 'HR') {
+            target.appendChild(targetDoc.createElement('hr'));
+            return;
+        }
+        if (containsBlock(node)) {
+            const outTag = epubOutputTag(tag);
+            const containerTag = (outTag === 'p' || outTag === 'h1' || outTag === 'h2' ||
+                outTag === 'h3' || outTag === 'h4' || outTag === 'h5' || outTag === 'h6')
+                ? 'div'
+                : outTag;
+            const container = targetDoc.createElement(containerTag);
+            processContainer(node, container);
+            if (container.childNodes.length > 0) {
+                target.appendChild(container);
+            }
+            return;
+        }
+
+        if (tag === 'UL' || tag === 'OL') return;
+        const text = normalize(inlineText(node));
+        if (!text) return;
+        target.appendChild(makeTextElement(epubOutputTag(tag), text));
+    };
+
+    processContainer(root, fragment);
+    return fragment;
+}
+
 class PDFReader {
     constructor() {
         // DOM Elements
@@ -22,6 +166,7 @@ class PDFReader {
         this.scrollContainer = document.getElementById('scrollContainer');
         this.contentContainer = document.getElementById('contentContainer');
         this.loadingIndicator = document.getElementById('loadingIndicator');
+        this.loadingText = document.getElementById('loadingText');
         this.pageInfo = document.getElementById('pageInfo');
         this.statusMessage = document.getElementById('statusMessage');
         this.zoomLevelEl = document.getElementById('zoomLevel');
@@ -40,6 +185,8 @@ class PDFReader {
         this.pdf = null;
         this.pdfLoadingTask = null;
         this.epub = null;
+        this.epubSpineItems = [];
+        this.bookType = null;
         this.loadGeneration = 0;
         this.totalPages = 0;
         this.currentZoom = CONFIG.defaultZoom;
@@ -107,6 +254,8 @@ class PDFReader {
         const generation = ++this.loadGeneration;
         this.destroyCurrentBook();
         this.teardownPages();
+        this.bookType = null;
+        this.epubSpineItems = [];
         this.totalPages = 0;
         this.currentVisiblePage = 1;
         this.scrollContainer.scrollTop = 0;
@@ -140,6 +289,78 @@ class PDFReader {
             this.destroyQuietly(this.epub);
             this.epub = null;
         }
+        this.epubSpineItems = [];
+    }
+
+    createEpubError(kind, detail) {
+        const message = kind === 'drm'
+            ? 'This EPUB is DRM-protected and cannot be opened.'
+            : 'This EPUB is corrupted or is not a valid EPUB file.';
+        const error = new Error(detail ? `${message} (${detail})` : message);
+        error.code = kind === 'drm' ? 'EPUB_DRM' : 'EPUB_CORRUPTED';
+        error.userMessage = message;
+        return error;
+    }
+
+    normalizeEpubError(error) {
+        if (error && error.userMessage) return error;
+        const message = String((error && (error.message || error)) || '');
+        if (/drm|encrypt|decrypt|rights/i.test(message)) {
+            return this.createEpubError('drm', message);
+        }
+        return this.createEpubError('corrupted', message);
+    }
+
+    getLoadErrorMessage(error, format = this.bookType) {
+        if (error && error.userMessage) return error.userMessage;
+        if (format === 'epub') {
+            const normalized = this.normalizeEpubError(error);
+            return normalized.userMessage;
+        }
+        return 'Could not open this file.';
+    }
+
+    async validateEpubArchive(source) {
+        if (!window.JSZip) {
+            const error = new Error('JSZip library not loaded');
+            error.userMessage = 'EPUB support failed to load. Check your connection and reload the page.';
+            throw error;
+        }
+        let zip;
+        try {
+            zip = await window.JSZip.loadAsync(source);
+        } catch (error) {
+            throw this.createEpubError('corrupted', error && error.message);
+        }
+
+        const names = Object.keys(zip.files || {});
+        const lower = names.map((name) => name.toLowerCase());
+        if (!lower.includes('meta-inf/container.xml') || !lower.some((name) => name.endsWith('.opf'))) {
+            throw this.createEpubError('corrupted', 'missing container or package document');
+        }
+        if (lower.some((name) => name === 'meta-inf/rights.xml' || name.endsWith('/meta-inf/rights.xml'))) {
+            throw this.createEpubError('drm', 'rights management file present');
+        }
+        const encryptionName = names.find((name) => {
+            const n = name.toLowerCase();
+            return n === 'meta-inf/encryption.xml' || n.endsWith('/meta-inf/encryption.xml');
+        });
+        if (encryptionName) {
+            let xml = '';
+            try {
+                xml = await zip.file(encryptionName).async('string');
+            } catch (error) {
+                throw this.createEpubError('corrupted', error && error.message);
+            }
+            const hasEncryptedData = /<(?:\w+:)?EncryptedData\b/i.test(xml);
+            const hasEncryptedKey = /<(?:\w+:)?EncryptedKey\b/i.test(xml);
+            const usesXmlEnc = /xmlenc#(?:aes|tripledes|rsa|kw|dsa)/i.test(xml);
+            const onlyFontObfuscation = hasEncryptedData && !hasEncryptedKey && !usesXmlEnc &&
+                /(?:idpf\.org\/2008\/embedding|ns\.adobe\.com\/pdf\/enc#RC)/i.test(xml);
+            if (hasEncryptedKey || (hasEncryptedData && !onlyFontObfuscation)) {
+                throw this.createEpubError('drm', 'encrypted content in encryption.xml');
+            }
+        }
     }
 
     async loadBookFromLibrary(url, type) {
@@ -147,7 +368,7 @@ class PDFReader {
         const generation = this.beginLoad();
 
         try {
-            this.showLoading(true);
+            this.showLoading(true, type === 'epub' ? 'Loading chapters...' : 'Loading pages...');
             this.showStatus('Loading book...');
 
             if (type === 'pdf') {
@@ -158,7 +379,7 @@ class PDFReader {
         } catch (error) {
             if (generation !== this.loadGeneration) return;
             console.error(error);
-            this.showStatus('Error loading book. Check console for details.', 'error');
+            this.showStatus(this.getLoadErrorMessage(error, type), 'error');
             this.showLibrary(true);
         } finally {
             if (generation === this.loadGeneration) {
@@ -186,65 +407,46 @@ class PDFReader {
 
     async loadEpub(source, name, generation = this.loadGeneration) {
         if (generation !== this.loadGeneration) return;
-        if (!window.ePub) throw new Error("ePub.js library not loaded");
-
-        this.showStatus('Parsing ePub...');
-        const book = ePub(source);
-        this.epub = book;
-        await book.ready;
-        if (generation !== this.loadGeneration) return;
-
-        const spine = book.spine;
-        let chapterCount = 0;
-        const totalChapters = spine.spineItems.length;
-        this.totalPages = totalChapters;
-
-        for (const item of spine.spineItems) {
-            if (generation !== this.loadGeneration) return;
-            chapterCount++;
-            this.showStatus(`Processing chapter ${chapterCount} of ${totalChapters}`);
-
-            const doc = await item.load(book.load.bind(book));
-            if (generation !== this.loadGeneration) {
-                try { item.unload(); } catch (error) { /* ignore */ }
-                return;
-            }
-
-            const pageDiv = document.createElement('div');
-            pageDiv.className = 'page-container';
-            pageDiv.dataset.page = chapterCount;
-
-            const pageNumberDiv = document.createElement('div');
-            pageNumberDiv.className = 'page-number';
-            pageNumberDiv.textContent = `Chapter ${chapterCount} of ${totalChapters}`;
-            pageDiv.appendChild(pageNumberDiv);
-
-            const contentDiv = document.createElement('div');
-            contentDiv.className = 'page-content';
-
-            const textNodes = doc.body ? doc.body.querySelectorAll('p, div, h1, h2, h3, h4, li') : doc.querySelectorAll('p, div, h1, h2, h3, h4, li');
-            if (textNodes.length === 0) {
-                contentDiv.textContent = (doc.body ? doc.body.textContent : doc.textContent) || "(No text content)";
-            } else {
-                textNodes.forEach(el => {
-                    const txt = el.textContent.trim();
-                    if (txt) {
-                        const p = document.createElement('p');
-                        p.textContent = txt;
-                        contentDiv.appendChild(p);
-                    }
-                });
-            }
-
-            pageDiv.appendChild(contentDiv);
-            this.contentContainer.appendChild(pageDiv);
-
-            item.unload();
+        if (!window.ePub) {
+            const error = new Error('ePub.js library not loaded');
+            error.userMessage = 'EPUB support failed to load. Check your connection and reload the page.';
+            throw error;
         }
 
-        if (generation !== this.loadGeneration) return;
-        this.updatePageInfo();
-        this.showStatus('ePub loaded');
+        this.showStatus('Opening EPUB...');
+        try {
+            await this.validateEpubArchive(source);
+            if (generation !== this.loadGeneration) return;
+
+            const book = ePub(source);
+            this.epub = book;
+            await book.ready;
+            if (generation !== this.loadGeneration) return;
+
+            const items = (book.spine && Array.isArray(book.spine.spineItems))
+                ? book.spine.spineItems.slice()
+                : [];
+            if (items.length === 0) {
+                throw this.createEpubError('corrupted', 'no spine items found');
+            }
+
+            this.epubSpineItems = items;
+            this.bookType = 'epub';
+            this.totalPages = items.length;
+            this.buildPlaceholders();
+            this.updatePageInfo();
+            this.updateCurrentPage();
+            this.showStatus(`Loaded: ${name || 'EPUB'}`);
+        } catch (error) {
+            if (generation !== this.loadGeneration) return;
+            const normalized = this.normalizeEpubError(error);
+            if (this.epub) {
+                this.destroyQuietly(this.epub);
+                this.epub = null;
+            }
+            this.epubSpineItems = [];
+            throw normalized;
+        }
     }
 
     showLibrary(show) {
@@ -390,10 +592,11 @@ class PDFReader {
             return;
         }
         const generation = this.beginLoad();
+        const isEpub = this.isEpubFile(file);
         try {
-            this.showLoading(true);
+            this.showLoading(true, isEpub ? 'Loading chapters...' : 'Loading pages...');
 
-            if (this.isEpubFile(file)) {
+            if (isEpub) {
                 this.showStatus('Loading EPUB...');
                 const arrayBuffer = await file.arrayBuffer();
                 if (generation !== this.loadGeneration) return;
@@ -407,7 +610,7 @@ class PDFReader {
         } catch (error) {
             if (generation !== this.loadGeneration) return;
             console.error(`Error loading ${file.name}:`, error);
-            this.showStatus('Could not open this file.', 'error');
+            this.showStatus(this.getLoadErrorMessage(error, isEpub ? 'epub' : 'pdf'), 'error');
             this.showLibrary(true);
         } finally {
             if (generation === this.loadGeneration) {
@@ -435,6 +638,7 @@ class PDFReader {
             return;
         }
         this.pdf = pdf;
+        this.bookType = 'pdf';
         this.totalPages = pdf.numPages;
 
         this.buildPlaceholders();
@@ -454,6 +658,7 @@ class PDFReader {
         this.loadGeneration++;
         this.destroyCurrentBook();
         this.teardownPages();
+        this.bookType = null;
         this.totalPages = 0;
         this.currentVisiblePage = 1;
         this.isLoading = false;
@@ -467,6 +672,8 @@ class PDFReader {
     buildPlaceholders() {
         const fragment = document.createDocumentFragment();
         const estimate = Math.round(CONFIG.estimatedPageHeight);
+        const isEpub = this.bookType === 'epub';
+        const unitLabel = isEpub ? 'Chapter' : 'Page';
 
         for (let pageNum = 1; pageNum <= this.totalPages; pageNum++) {
             const pageDiv = document.createElement('div');
@@ -477,7 +684,7 @@ class PDFReader {
 
             const pageNumberDiv = document.createElement('div');
             pageNumberDiv.className = 'page-number';
-            pageNumberDiv.textContent = `Page ${pageNum} of ${this.totalPages}`;
+            pageNumberDiv.textContent = `${unitLabel} ${pageNum} of ${this.totalPages}`;
             pageDiv.appendChild(pageNumberDiv);
 
             const contentDiv = document.createElement('div');
@@ -493,7 +700,9 @@ class PDFReader {
     }
 
     async renderPage(pageNum, pageDiv) {
-        if (!this.pdf || pageDiv.dataset.rendered === 'true' || pageDiv.dataset.rendering) return;
+        if (pageDiv.dataset.rendered === 'true' || pageDiv.dataset.rendering) return;
+        if (this.bookType === 'epub' && !this.epub) return;
+        if (this.bookType === 'pdf' && !this.pdf) return;
 
         const generation = this.loadGeneration;
         const token = (this.renderTokens.get(pageNum) || 0) + 1;
@@ -501,41 +710,102 @@ class PDFReader {
         pageDiv.dataset.rendering = String(token);
 
         try {
-            const page = await this.pdf.getPage(pageNum);
-            const textContent = await page.getTextContent();
-
-            if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token) return;
-
-            const contentDiv = pageDiv.querySelector('.page-content');
-            if (!contentDiv) return;
-            contentDiv.innerHTML = '';
-
-            const paragraphs = this.groupTextIntoParagraphs(textContent.items);
-            if (paragraphs.length === 0) {
-                const empty = document.createElement('p');
-                empty.className = 'page-empty';
-                empty.textContent = '(No extractable text on this page — it may be a scanned image.)';
-                contentDiv.appendChild(empty);
-            } else {
-                const frag = document.createDocumentFragment();
-                paragraphs.forEach((paragraph) => {
-                    const p = document.createElement('p');
-                    p.textContent = paragraph;
-                    frag.appendChild(p);
-                });
-                contentDiv.appendChild(frag);
+            let rendered = false;
+            if (this.bookType === 'epub') {
+                rendered = await this.renderEpubChapter(pageNum, pageDiv, generation, token);
+            } else if (this.bookType === 'pdf') {
+                rendered = await this.renderPdfPage(pageNum, pageDiv, generation, token);
             }
+            if (!rendered) return;
+            if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token) return;
 
             pageDiv.style.minHeight = '';
             pageDiv.dataset.rendered = 'true';
         } catch (error) {
             if (generation !== this.loadGeneration) return;
-            console.error(`Error rendering page ${pageNum}:`, error);
+            console.error(`Error rendering ${this.bookType === 'epub' ? 'chapter' : 'page'} ${pageNum}:`, error);
+            if (this.bookType === 'epub' && this.renderTokens.get(pageNum) === token) {
+                const contentDiv = pageDiv.querySelector('.page-content');
+                if (contentDiv) {
+                    contentDiv.textContent = this.getLoadErrorMessage(error, 'epub');
+                    pageDiv.style.minHeight = '';
+                    pageDiv.dataset.rendered = 'true';
+                }
+            }
         } finally {
             if (pageDiv.dataset.rendering === String(token)) {
                 delete pageDiv.dataset.rendering;
             }
         }
+    }
+
+    async renderPdfPage(pageNum, pageDiv, generation, token) {
+        if (!this.pdf || generation !== this.loadGeneration) return false;
+        const page = await this.pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token) return false;
+
+        const contentDiv = pageDiv.querySelector('.page-content');
+        if (!contentDiv) return false;
+        contentDiv.innerHTML = '';
+
+        const paragraphs = this.groupTextIntoParagraphs(textContent.items);
+        if (paragraphs.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'page-empty';
+            empty.textContent = '(No extractable text on this page — it may be a scanned image.)';
+            contentDiv.appendChild(empty);
+        } else {
+            const frag = document.createDocumentFragment();
+            paragraphs.forEach((paragraph) => {
+                const p = document.createElement('p');
+                p.textContent = paragraph;
+                frag.appendChild(p);
+            });
+            contentDiv.appendChild(frag);
+        }
+        return true;
+    }
+
+    async renderEpubChapter(pageNum, pageDiv, generation, token) {
+        if (!this.epub || generation !== this.loadGeneration) return false;
+        const item = this.epubSpineItems[pageNum - 1];
+        if (!item) return false;
+
+        let doc;
+        try {
+            doc = await item.load(this.epub.load.bind(this.epub));
+        } catch (error) {
+            if (generation !== this.loadGeneration) return false;
+            throw this.normalizeEpubError(error);
+        }
+
+        if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token || !this.epub) {
+            try { item.unload(); } catch (error) { /* ignore */ }
+            return false;
+        }
+
+        const contentDiv = pageDiv.querySelector('.page-content');
+        if (!contentDiv) {
+            try { item.unload(); } catch (error) { /* ignore */ }
+            return false;
+        }
+
+        const contentFragment = buildEpubChapterFragment(doc);
+        if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token) {
+            try { item.unload(); } catch (error) { /* ignore */ }
+            return false;
+        }
+
+        contentDiv.replaceChildren(contentFragment);
+        if (contentDiv.childNodes.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'page-empty';
+            empty.textContent = '(This chapter has no readable text.)';
+            contentDiv.appendChild(empty);
+        }
+        try { item.unload(); } catch (error) { /* ignore */ }
+        return true;
     }
 
     unloadPage(pageNum, pageDiv) {
@@ -637,11 +907,17 @@ class PDFReader {
         const scrollTop = this.scrollContainer.scrollTop;
         const probe = scrollTop + 120;
         let current = 1;
-        for (let i = 0; i < this.placeholders.length; i++) {
-            if (this.placeholders[i].offsetTop <= probe) {
-                current = i + 1;
-            } else {
-                break;
+        const atBottom = this.scrollContainer.scrollHeight > this.scrollContainer.clientHeight + 2 &&
+            scrollTop + this.scrollContainer.clientHeight >= this.scrollContainer.scrollHeight - 2;
+        if (atBottom) {
+            current = this.totalPages;
+        } else {
+            for (let i = 0; i < this.placeholders.length; i++) {
+                if (this.placeholders[i].offsetTop <= probe) {
+                    current = i + 1;
+                } else {
+                    break;
+                }
             }
         }
         if (current !== this.currentVisiblePage) {
@@ -651,10 +927,11 @@ class PDFReader {
     }
 
     updatePageInfo() {
+        const unit = this.bookType === 'epub' ? 'chapters' : 'pages';
         if (this.totalPages > 0) {
-            this.pageInfo.textContent = `${this.currentVisiblePage} / ${this.totalPages} pages`;
+            this.pageInfo.textContent = `${this.currentVisiblePage} / ${this.totalPages} ${unit}`;
         } else {
-            this.pageInfo.textContent = '0 / 0 pages';
+            this.pageInfo.textContent = `0 / 0 ${unit}`;
         }
     }
 
@@ -663,7 +940,8 @@ class PDFReader {
         this.statusMessage.style.color = type === 'error' ? '#e53e3e' : '#718096';
     }
 
-    showLoading(show) {
+    showLoading(show, text) {
+        if (text && this.loadingText) this.loadingText.textContent = text;
         this.loadingIndicator.style.display = show ? 'flex' : 'none';
     }
 
