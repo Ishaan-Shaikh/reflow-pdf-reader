@@ -32,6 +32,7 @@ class PDFReader {
         this.uploadBtn = document.getElementById('uploadBtn');
         this.fileInput = document.getElementById('fileInput');
         this.dropZone = document.getElementById('dropZone');
+        this.readerDropOverlay = document.getElementById('readerDropOverlay');
         this.booksGrid = document.getElementById('booksGrid');
         this.zoomControls = document.getElementById('zoomControls');
 
@@ -190,15 +191,14 @@ class PDFReader {
         if (show) {
             this.libraryView.style.display = 'flex';
             this.scrollContainer.style.display = 'none';
-            this.uploadBtn.style.display = 'none';
             this.zoomControls.style.display = 'none';
             this.backToLibBtn.style.display = 'none';
         } else {
             this.libraryView.style.display = 'none';
             this.scrollContainer.style.display = 'block';
-            this.uploadBtn.style.display = 'block';
+            this.uploadBtn.style.display = 'inline-block';
             this.zoomControls.style.display = 'flex';
-            this.backToLibBtn.style.display = 'block';
+            this.backToLibBtn.style.display = 'inline-block';
         }
     }
 
@@ -208,8 +208,7 @@ class PDFReader {
         this.uploadBtn.addEventListener('click', () => this.fileInput.click());
         this.fileInput.addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
-                this.showLibrary(false);
-                this.loadFile(e.target.files[0]);
+                this.handleFileSelection(e.target.files[0]);
             }
             e.target.value = '';
         });
@@ -238,38 +237,91 @@ class PDFReader {
 
     setupDragAndDrop() {
         const dropZone = this.dropZone;
-        const self = this;
-        
-        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
-            dropZone.addEventListener(eventName, preventDefaults, false);
-            document.body.addEventListener(eventName, preventDefaults, false);
-        });
+        const overlay = this.readerDropOverlay;
 
-        function preventDefaults(e) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
-
-        ['dragenter', 'dragover'].forEach(eventName => {
-            dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-over'), false);
-        });
-
-        ['dragleave', 'drop'].forEach(eventName => {
-            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-over'), false);
-        });
-
-        dropZone.addEventListener('drop', (e) => {
+        const hasFiles = (e) => {
             const dt = e.dataTransfer;
-            const files = dt.files;
-            if (files.length > 0) {
-                self.showLibrary(false);
-                self.loadFile(files[0]);
+            if (!dt) return false;
+            return Array.from(dt.types || []).includes('Files') ||
+                (dt.files && dt.files.length > 0);
+        };
+        const setDragActive = (active) => {
+            if (active) {
+                if (this.libraryView.style.display !== 'none') {
+                    dropZone.classList.add('drag-over');
+                } else if (overlay) {
+                    overlay.style.display = 'flex';
+                    overlay.classList.add('drag-over');
+                }
+            } else {
+                dropZone.classList.remove('drag-over');
+                if (overlay) {
+                    overlay.classList.remove('drag-over');
+                    overlay.style.display = 'none';
+                }
+            }
+        };
+
+        dropZone.addEventListener('click', () => this.fileInput.click());
+        dropZone.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                this.fileInput.click();
+            }
+        });
+
+        let dragDepth = 0;
+        window.addEventListener('dragenter', (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth++;
+            setDragActive(true);
+        }, false);
+        window.addEventListener('dragover', (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+            setDragActive(true);
+        }, false);
+        window.addEventListener('dragleave', (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth = Math.max(0, dragDepth - 1);
+            if (dragDepth === 0) setDragActive(false);
+        }, false);
+        window.addEventListener('drop', (e) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth = 0;
+            setDragActive(false);
+            const files = e.dataTransfer && e.dataTransfer.files;
+            if (files && files.length > 0) {
+                this.handleFileSelection(files[0]);
             }
         }, false);
     }
 
+    isPdfFile(file) {
+        return /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+    }
+
     isEpubFile(file) {
         return /\.epub$/i.test(file.name) || file.type === 'application/epub+zip';
+    }
+
+    isSupportedFile(file) {
+        return this.isEpubFile(file) || this.isPdfFile(file);
+    }
+
+    handleFileSelection(file) {
+        if (!file) return;
+        if (!this.isSupportedFile(file)) {
+            this.fileInput.value = '';
+            this.showStatus(`Unsupported file type: "${file.name}". Please choose a PDF or EPUB file.`, 'error');
+            return;
+        }
+        this.showLibrary(false);
+        this.loadFile(file);
     }
 
     async loadFile(file) {
@@ -283,10 +335,13 @@ class PDFReader {
                 this.showStatus('Loading EPUB...');
                 const arrayBuffer = await file.arrayBuffer();
                 await this.loadEpub(arrayBuffer);
-            } else {
+            } else if (this.isPdfFile(file)) {
                 this.showStatus('Loading PDF...');
                 const arrayBuffer = await file.arrayBuffer();
                 await this.loadPDFFromData(arrayBuffer, file.name);
+            } else {
+                this.showStatus(`Unsupported file type: "${file.name}". Please choose a PDF or EPUB file.`, 'error');
+                this.showLibrary(true);
             }
         } catch (error) {
             console.error(`Error loading ${file.name}:`, error);

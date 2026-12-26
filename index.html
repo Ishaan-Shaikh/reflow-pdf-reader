@@ -18,7 +18,7 @@
             <div class="controls">
                 <button id="backToLibrary" class="btn btn-secondary" style="display:none;">← Library</button>
                 <button id="uploadBtn" class="btn btn-primary">📤 Upload File</button>
-                <input type="file" id="fileInput" accept=".pdf,.epub" style="display:none;">
+                <input type="file" id="fileInput" accept=".pdf,.epub,application/pdf,application/epub+zip" style="display:none;">
                 <div id="zoomControls" class="zoom-controls" style="display:none;">
                     <button id="zoomOut" class="btn btn-secondary" aria-label="Zoom out">-</button>
                     <span id="zoomLevel" aria-live="polite">100%</span>
@@ -40,10 +40,10 @@
                 
                 <div class="upload-section">
                     <h3>Or read your own file</h3>
-                    <div id="dropZone" class="drop-zone">
+                    <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="Choose a PDF or EPUB file to read">
                         <div class="drop-zone-content">
                             <span class="drop-icon">📤</span>
-                            <p>Drop your PDF here</p>
+                            <p>Drop your PDF or EPUB here, or click to choose a file</p>
                             <small>Files stay on your device — nothing is uploaded to a server</small>
                         </div>
                     </div>
@@ -54,6 +54,15 @@
         <!-- Scroll Container for Reader -->
         <div id="scrollContainer" class="scroll-container" style="display:none;">
             <div id="contentContainer" class="content-container"></div>
+        </div>
+
+        <!-- Drop Overlay for Reader -->
+        <div id="readerDropOverlay" class="drop-zone reader-drop-overlay" style="display:none;" aria-hidden="true">
+            <div class="drop-zone-content">
+                <span class="drop-icon">📤</span>
+                <p>Drop your PDF or EPUB anywhere to open it</p>
+                <small>Release to replace the current book</small>
+            </div>
         </div>
 
         <!-- Loading Indicator -->
