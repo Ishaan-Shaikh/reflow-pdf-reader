@@ -38,7 +38,9 @@ class PDFReader {
 
         // State
         this.pdf = null;
+        this.pdfLoadingTask = null;
         this.epub = null;
+        this.loadGeneration = 0;
         this.totalPages = 0;
         this.currentZoom = CONFIG.defaultZoom;
         this.currentVisiblePage = 1;
@@ -101,44 +103,96 @@ class PDFReader {
         });
     }
 
+    beginLoad() {
+        const generation = ++this.loadGeneration;
+        this.destroyCurrentBook();
+        this.teardownPages();
+        this.totalPages = 0;
+        this.currentVisiblePage = 1;
+        this.scrollContainer.scrollTop = 0;
+        this.updatePageInfo();
+        this.isLoading = true;
+        return generation;
+    }
+
+    destroyQuietly(target) {
+        if (!target || typeof target.destroy !== 'function') return;
+        try {
+            const result = target.destroy();
+            if (result && typeof result.catch === 'function') {
+                result.catch(() => {});
+            }
+        } catch (error) {
+            console.warn('Error while cleaning up previous book:', error);
+        }
+    }
+
+    destroyCurrentBook() {
+        if (this.pdfLoadingTask) {
+            this.destroyQuietly(this.pdfLoadingTask);
+            this.pdfLoadingTask = null;
+        }
+        if (this.pdf) {
+            this.destroyQuietly(this.pdf);
+            this.pdf = null;
+        }
+        if (this.epub) {
+            this.destroyQuietly(this.epub);
+            this.epub = null;
+        }
+    }
+
     async loadBookFromLibrary(url, type) {
         this.showLibrary(false);
+        const generation = this.beginLoad();
 
         try {
-            this.isLoading = true;
-            this.teardownPages();
             this.showLoading(true);
             this.showStatus('Loading book...');
 
             if (type === 'pdf') {
-                await this.loadPDFFromUrl(url);
+                await this.loadPDFFromUrl(url, generation);
             } else if (type === 'epub') {
-                await this.loadEpub(url);
+                await this.loadEpubFromUrl(url, generation);
             }
         } catch (error) {
+            if (generation !== this.loadGeneration) return;
             console.error(error);
             this.showStatus('Error loading book. Check console for details.', 'error');
             this.showLibrary(true);
         } finally {
-            this.isLoading = false;
-            this.showLoading(false);
+            if (generation === this.loadGeneration) {
+                this.isLoading = false;
+                this.showLoading(false);
+            }
         }
     }
 
-    async loadPDFFromUrl(url) {
+    async loadPDFFromUrl(url, generation) {
         const response = await fetch(url);
         if (!response.ok) throw new Error("Network response was not ok");
         const arrayBuffer = await response.arrayBuffer();
-        await this.loadPDFFromData(arrayBuffer, url.split('/').pop());
+        if (generation !== this.loadGeneration) return;
+        await this.loadPDFFromData(arrayBuffer, url.split('/').pop(), generation);
     }
 
-    async loadEpub(source) {
+    async loadEpubFromUrl(url, generation) {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error("Network response was not ok");
+        const arrayBuffer = await response.arrayBuffer();
+        if (generation !== this.loadGeneration) return;
+        await this.loadEpub(arrayBuffer, url.split('/').pop(), generation);
+    }
+
+    async loadEpub(source, name, generation = this.loadGeneration) {
+        if (generation !== this.loadGeneration) return;
         if (!window.ePub) throw new Error("ePub.js library not loaded");
 
         this.showStatus('Parsing ePub...');
-        this.epub = ePub(source);
-        const book = this.epub;
+        const book = ePub(source);
+        this.epub = book;
         await book.ready;
+        if (generation !== this.loadGeneration) return;
 
         const spine = book.spine;
         let chapterCount = 0;
@@ -146,10 +200,15 @@ class PDFReader {
         this.totalPages = totalChapters;
 
         for (const item of spine.spineItems) {
+            if (generation !== this.loadGeneration) return;
             chapterCount++;
             this.showStatus(`Processing chapter ${chapterCount} of ${totalChapters}`);
 
             const doc = await item.load(book.load.bind(book));
+            if (generation !== this.loadGeneration) {
+                try { item.unload(); } catch (error) { /* ignore */ }
+                return;
+            }
 
             const pageDiv = document.createElement('div');
             pageDiv.className = 'page-container';
@@ -183,6 +242,7 @@ class PDFReader {
             item.unload();
         }
 
+        if (generation !== this.loadGeneration) return;
         this.updatePageInfo();
         this.showStatus('ePub loaded');
     }
@@ -325,40 +385,57 @@ class PDFReader {
     }
 
     async loadFile(file) {
-        this.teardownPages();
-        this.totalPages = 0;
+        if (!this.isSupportedFile(file)) {
+            this.showStatus(`Unsupported file type: "${file.name}". Please choose a PDF or EPUB file.`, 'error');
+            return;
+        }
+        const generation = this.beginLoad();
         try {
-            this.isLoading = true;
             this.showLoading(true);
 
             if (this.isEpubFile(file)) {
                 this.showStatus('Loading EPUB...');
                 const arrayBuffer = await file.arrayBuffer();
-                await this.loadEpub(arrayBuffer);
-            } else if (this.isPdfFile(file)) {
+                if (generation !== this.loadGeneration) return;
+                await this.loadEpub(arrayBuffer, file.name, generation);
+            } else {
                 this.showStatus('Loading PDF...');
                 const arrayBuffer = await file.arrayBuffer();
-                await this.loadPDFFromData(arrayBuffer, file.name);
-            } else {
-                this.showStatus(`Unsupported file type: "${file.name}". Please choose a PDF or EPUB file.`, 'error');
-                this.showLibrary(true);
+                if (generation !== this.loadGeneration) return;
+                await this.loadPDFFromData(arrayBuffer, file.name, generation);
             }
         } catch (error) {
+            if (generation !== this.loadGeneration) return;
             console.error(`Error loading ${file.name}:`, error);
             this.showStatus('Could not open this file.', 'error');
             this.showLibrary(true);
         } finally {
-            this.isLoading = false;
-            this.showLoading(false);
+            if (generation === this.loadGeneration) {
+                this.isLoading = false;
+                this.showLoading(false);
+            }
         }
     }
 
-    async loadPDFFromData(arrayBuffer, name) {
-        this.pdf = await pdfjsLib.getDocument({
+    async loadPDFFromData(arrayBuffer, name, generation = this.loadGeneration) {
+        if (generation !== this.loadGeneration) return;
+        const loadingTask = pdfjsLib.getDocument({
             data: arrayBuffer,
             isEvalSupported: false,
-        }).promise;
-        this.totalPages = this.pdf.numPages;
+        });
+        this.pdfLoadingTask = loadingTask;
+        let pdf;
+        try {
+            pdf = await loadingTask.promise;
+        } finally {
+            if (this.pdfLoadingTask === loadingTask) this.pdfLoadingTask = null;
+        }
+        if (generation !== this.loadGeneration) {
+            this.destroyQuietly(pdf);
+            return;
+        }
+        this.pdf = pdf;
+        this.totalPages = pdf.numPages;
 
         this.buildPlaceholders();
         this.updatePageInfo();
@@ -374,19 +451,15 @@ class PDFReader {
     }
 
     returnToLibrary() {
+        this.loadGeneration++;
+        this.destroyCurrentBook();
         this.teardownPages();
-        if (this.pdf) {
-            this.pdf.destroy();
-            this.pdf = null;
-        }
-        if (this.epub) {
-            this.epub.destroy();
-            this.epub = null;
-        }
         this.totalPages = 0;
         this.currentVisiblePage = 1;
+        this.isLoading = false;
         this.updatePageInfo();
         this.scrollContainer.scrollTop = 0;
+        this.showLoading(false);
         this.showStatus('Ready');
         this.showLibrary(true);
     }
@@ -420,19 +493,21 @@ class PDFReader {
     }
 
     async renderPage(pageNum, pageDiv) {
-        if (!this.pdf || pageDiv.dataset.rendered === 'true' || pageDiv.dataset.rendering === 'true') return;
+        if (!this.pdf || pageDiv.dataset.rendered === 'true' || pageDiv.dataset.rendering) return;
 
-        pageDiv.dataset.rendering = 'true';
+        const generation = this.loadGeneration;
         const token = (this.renderTokens.get(pageNum) || 0) + 1;
         this.renderTokens.set(pageNum, token);
+        pageDiv.dataset.rendering = String(token);
 
         try {
             const page = await this.pdf.getPage(pageNum);
             const textContent = await page.getTextContent();
 
-            if (this.renderTokens.get(pageNum) !== token) return;
+            if (generation !== this.loadGeneration || this.renderTokens.get(pageNum) !== token) return;
 
             const contentDiv = pageDiv.querySelector('.page-content');
+            if (!contentDiv) return;
             contentDiv.innerHTML = '';
 
             const paragraphs = this.groupTextIntoParagraphs(textContent.items);
@@ -454,15 +529,24 @@ class PDFReader {
             pageDiv.style.minHeight = '';
             pageDiv.dataset.rendered = 'true';
         } catch (error) {
+            if (generation !== this.loadGeneration) return;
             console.error(`Error rendering page ${pageNum}:`, error);
         } finally {
-            delete pageDiv.dataset.rendering;
+            if (pageDiv.dataset.rendering === String(token)) {
+                delete pageDiv.dataset.rendering;
+            }
         }
     }
 
     unloadPage(pageNum, pageDiv) {
-        if (pageDiv.dataset.rendered !== 'true') return;
+        const wasRendering = pageDiv.dataset.rendering !== undefined;
+        const wasRendered = pageDiv.dataset.rendered === 'true';
+        if (!wasRendering && !wasRendered) return;
+
         this.renderTokens.set(pageNum, (this.renderTokens.get(pageNum) || 0) + 1);
+        if (wasRendering) delete pageDiv.dataset.rendering;
+        if (!wasRendered) return;
+
         const height = pageDiv.getBoundingClientRect().height;
         pageDiv.style.minHeight = `${Math.round(height)}px`;
         const contentDiv = pageDiv.querySelector('.page-content');
