@@ -1,17 +1,17 @@
 # 📖 Reflow Reader
 
-A lightweight, privacy-friendly PDF and EPUB reader that runs entirely in your browser. Text is reflowed for comfortable reading on any screen size — no page zooming or horizontal scrolling.
+A lightweight, privacy-friendly PDF reader that runs entirely in your browser. Text is reflowed for comfortable reading on any screen size — no page zooming or horizontal scrolling.
 
 **Live demo:** https://ishaan-shaikh.github.io/reflow-pdf-reader/
 
 ## Features
 
-- **PDF** — read files from the built-in library or open your own
+- **PDF support** — read files from the built-in library or open your own
 - **Text reflowing** — PDF text is extracted and reflowed like an e-book, adapting to your screen and zoom level
 - **Virtualized rendering** — pages render lazily as you scroll, so even large documents stay fast and memory-friendly
 - **Zoom controls** — buttons or `Ctrl` + mouse wheel (60%–300%)
 - **Keyboard navigation** — `↑`/`↓` scroll, `PgUp`/`PgDn` page jumps, `Home`/`End` first/last page, `Esc` back to library
-- **Drag & drop** — drop a PDF or EPUB anywhere on the upload zone
+- **Drag & drop** — drop a PDF anywhere on the upload zone
 - **100% client-side** — files never leave your device; nothing is uploaded to a server
 
 ## Getting Started
