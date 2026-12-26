@@ -749,7 +749,9 @@ class PDFReader {
         if (!contentDiv) return false;
         contentDiv.innerHTML = '';
 
-        const paragraphs = this.groupTextIntoParagraphs(textContent.items);
+        const paragraphs = window.PDFParagraphs
+            ? window.PDFParagraphs.groupTextIntoParagraphs(textContent.items)
+            : [];
         if (paragraphs.length === 0) {
             const empty = document.createElement('p');
             empty.className = 'page-empty';
@@ -835,36 +837,6 @@ class PDFReader {
                 }
             });
         }, { root: this.scrollContainer, rootMargin: CONFIG.renderMargin });
-    }
-
-    groupTextIntoParagraphs(textItems) {
-        const paragraphs = [];
-        let currentParagraph = [];
-        for (let i = 0; i < textItems.length; i++) {
-            const item = textItems[i];
-            const str = item.str.trim();
-            if (!str) {
-                if (item.hasEOL && currentParagraph.length > 0) {
-                    paragraphs.push(currentParagraph.join(' '));
-                    currentParagraph = [];
-                }
-                continue;
-            }
-            const nextItem = textItems[i + 1];
-            currentParagraph.push(str);
-            if (this.isNewParagraph(item, nextItem) && currentParagraph.length > 0) {
-                paragraphs.push(currentParagraph.join(' '));
-                currentParagraph = [];
-            }
-        }
-        if (currentParagraph.length > 0) paragraphs.push(currentParagraph.join(' '));
-        return paragraphs;
-    }
-
-    isNewParagraph(current, next) {
-        if (!next) return false;
-        const yDiff = Math.abs((next.transform[5] || 0) - (current.transform[5] || 0));
-        return yDiff > 20;
     }
 
     handleKeydown(e) {
