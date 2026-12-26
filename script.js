@@ -12,7 +12,6 @@ const CONFIG = {
 const BOOKS = [
     { title: "The Last Question", type: "pdf", file: "books/The-Last-Question.pdf" },
     { title: "Understand", type: "pdf", file: "books/Understand-ted-chiang.pdf" },
-    { title: "Mistress of Nature", type: "pdf", file: "books/mistress-of-nature.pdf" },
 ];
 
 // --- SAFE EPUB CHAPTER CONTENT BUILDER ---
